@@ -344,7 +344,7 @@ class AssistantViewModel(
         throw ce
       } catch (t: Throwable) {
         if (activeStreamToken == token) {
-          val classified = classifyAssistantError(null, null, t.localizedMessage)
+          val classified = classifyAssistantError("UNKNOWN", null, t.localizedMessage)
           _uiState.update { current ->
             current.copy(
               composerText = current.composerText.ifBlank { lastFailedPromptText.orEmpty() },
@@ -414,7 +414,7 @@ class AssistantViewModel(
         throw ce
       } catch (t: Throwable) {
         if (activeStreamToken == token) {
-          val classified = classifyAssistantError(null, null, t.localizedMessage)
+          val classified = classifyAssistantError("UNKNOWN", null, t.localizedMessage)
           _uiState.update {
             it.copy(
               streaming = false,
