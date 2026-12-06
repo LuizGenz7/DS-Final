@@ -1,0 +1,3 @@
+DEVSPHERE ANDROID CLIENT - NEW FEATURES & SERVER CONFIG UPDATE NOTICE
+================================================================================
+See root /newFeature.txt

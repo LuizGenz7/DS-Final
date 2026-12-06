@@ -1,0 +1,2348 @@
+DEVSPHERE MOBILE
+FULL ANDROID KOTLIN APPLICATION BUILD SPECIFICATION
+Offline-first • Server-connected • Premium custom UI with Liquid Glass bottom navigation only
+Version: 1.0
+Date: 4 December 2026
+
+============================================================
+0. PURPOSE, PRODUCT BOUNDARIES AND NON-NEGOTIABLE RULES
+============================================================
+
+Build a complete, production-quality Android application named DevSphere Mobile. It is the mobile client for a developer-focused social network where software developers, programmers, designers, AI builders and technology enthusiasts connect, share development knowledge, showcase projects, join communities and collaborate on real projects.
+
+This is a native Android application written in Kotlin. Use Jetpack Compose for the complete interface. It must feel like a carefully designed native product, not a website wrapped in a WebView.
+
+The app must be:
+- Offline-first: render useful cached content immediately, then refresh from the server in the background.
+- Server-authoritative: the Next.js server owns identity, permissions, relationships, content state, payment state, moderation and all important business rules.
+- Fast: minimize startup time, unnecessary network requests, image bandwidth, database reads and recomposition.
+- Resilient: handle airplane mode, weak networks, timeouts, server errors, process death and interrupted uploads.
+- Consistent: one design system and one interaction language across every screen.
+- Accessible: readable contrast, scalable text, touch targets, reduced-motion support and accessible labels.
+- Secure: no provider secrets, database credentials or privileged Firebase credentials in the APK.
+- Maintainable: clear feature modules, repository boundaries, typed API models, tests and documented state transitions.
+
+The public mobile API origin is:
+
+    https://devsphereio.netlify.app
+
+API base path:
+
+    https://devsphereio.netlify.app/api/v1
+
+All API examples in this document use that base path. Do not silently change the host or invent a second backend. Use build configuration for local, staging and production environments, but production must use the exact origin above.
+
+The Android application communicates with the Next.js 16 server only for application data and business operations. It must NOT connect directly to:
+- Firestore or Firebase Admin.
+- Gemini APIs.
+- Lipila APIs.
+- Cloudinary administrative APIs or unsigned upload endpoints.
+- FCM server APIs.
+- Any private database or server environment.
+
+The Android app may use Firebase Cloud Messaging's Android client SDK to receive push notifications and obtain its FCM registration token. It registers that token with the DevSphere server. FCM credentials remain on the server.
+
+Product boundaries for version 1:
+- No jobs board, recruitment system, freelance marketplace or paid gig marketplace.
+- No video publishing, live streaming or audio publishing.
+- No project code hosting, online IDE, Git server, pull-request engine or issue tracker.
+- Project repository, demo and documentation are external links.
+- Project contributions are voluntary collaboration and do not imply employment or compensation.
+- Project showcase pages are not a marketplace.
+- The only payment feature is voluntary Support the App contributions through the server's Lipila integration.
+- Email/password authentication only. No Google or Apple sign-in in this release.
+
+============================================================
+1. ANDROID TECHNOLOGY AND PROJECT STRUCTURE
+============================================================
+
+1.1 Core stack
+
+Use:
+- Kotlin, latest stable Android-compatible Kotlin version selected at implementation time.
+- Jetpack Compose with Material 3 foundation components, fully themed and customized.
+- Single-activity architecture.
+- Navigation Compose.
+- Coroutines and Flow for asynchronous work and observable state.
+- ViewModel per screen or cohesive feature destination.
+- Room as the local persistent database and offline cache.
+- DataStore Preferences for non-sensitive preferences.
+- Android Keystore-backed encrypted storage for credentials/tokens.
+- Retrofit + OkHttp for HTTPS API calls.
+- Kotlinx Serialization for JSON serialization, or Moshi if the project standardizes on it. Do not mix serializers without a clear need.
+- WorkManager for durable background synchronization and upload retries.
+- Paging 3 for large feeds, comments, messages and search results.
+- Coil for image loading, memory/disk image caching and Compose image rendering.
+- Firebase Messaging Android SDK for push token acquisition and notification delivery.
+- AndroidX Startup only where justified; avoid unnecessary startup work.
+- Baseline Profiles and R8/ProGuard for release optimization.
+- Gradle version catalog and convention plugins where useful.
+
+Do not use WebView to render the social app. Do not implement the UI as a collection of web pages.
+
+1.2 Suggested project modules
+
+Keep the initial project manageable. Use a modular structure with clear boundaries:
+
+app/
+  MainActivity.kt
+  DevSphereApplication.kt
+  AppContainer.kt
+  navigation/
+  notifications/
+  deepLinks/
+  theme/
+
+core/
+  common/
+  designsystem/
+  network/
+  database/
+  datastore/
+  security/
+  images/
+  sync/
+  analytics/
+  testing/
+
+feature/
+  auth/
+  onboarding/
+  home/
+  search/
+  profiles/
+  posts/
+  communities/
+  projects/
+  messaging/
+  notifications/
+  assistant/
+  support/
+  settings/
+  moderation/
+
+Each feature should have:
+- data/ for API and database data sources, repository implementation and mappers.
+- domain/ for models, repository contracts and use cases where logic is meaningful.
+- presentation/ for Compose screens, ViewModels, UI state and reusable feature components.
+
+Avoid creating empty abstraction layers just to increase file count. Keep business logic out of composables and route handlers.
+
+1.3 App architecture
+
+Use a unidirectional data flow:
+
+Compose UI
+  -> ViewModel
+  -> Use case / feature logic
+  -> Repository
+  -> Local Room source + Remote API source
+  -> Room Flow back to UI
+
+The UI observes local database-backed state. Remote responses are validated, mapped and saved into Room. Room emits updated state to the UI. The UI should not need to know whether a displayed item came from cache or a fresh server response, except for subtle freshness/offline indicators.
+
+A repository should expose observable data streams for cached content and suspend functions for refresh/mutations. Do not let composables call Retrofit directly.
+
+1.4 Build variants and server configuration
+
+Create:
+- debug: development configuration.
+- staging: staging API origin, only if a staging deployment is actually configured.
+- release: production origin.
+
+Production base URL must be:
+
+    https://devsphereio.netlify.app/api/v1/
+
+Use BuildConfig or a typed configuration provider. Do not hardcode the URL in multiple features. Centralize it in one NetworkConfig.
+
+Do not ship debug menus, mock users, fake content, test admin bypasses or verbose sensitive logs in release.
+
+============================================================
+2. VISUAL IDENTITY AND GLOBAL DESIGN SYSTEM
+============================================================
+
+VISUAL SCOPE — NON-NEGOTIABLE
+Liquid Glass is exclusive to the floating bottom navigation. Do not extend the effect to app bars, cards, buttons, inputs, sheets, dialogs, menus, profile headers, project panels, overlays or system bars. All those components use the normal solid/tonal DevSphere design system. Transparent system bars and transparent app-bar backgrounds do not mean glass and must not be blurred.
+
+2.1 Overall visual direction
+
+The design is a premium, minimal custom developer social application. Liquid Glass styling is reserved exclusively for the floating bottom navigation. Every other screen surface and component uses clean, solid or subtly tonal materials.
+
+The app should feel:
+- Clean and calm.
+- Modern and technical without looking like a developer IDE.
+- Premium, with controlled translucency and depth.
+- Familiar enough to navigate instantly.
+- Consistent across Home, Communities, Projects, Messages, Assistant, Profile and settings.
+
+Do not apply Liquid Glass, frosted-glass fills, background blur or translucent glass treatments anywhere except the floating bottom navigation. Keep all content, text, code, cards, app bars, sheets, dialogs, menus and controls crisp, readable and visually stable.
+
+Avoid:
+- Excessive gradients.
+- Huge shadows.
+- Thick borders around every card.
+- Too many floating buttons.
+- Random corner radii.
+- Inconsistent icon styles.
+- Native-looking unthemed dialogs or dropdowns.
+- Dense dashboard layouts on mobile.
+- Decorative effects that cause jank on low-memory devices.
+
+2.2 Theme colors
+
+Create a centralized semantic color system. Exact color values may be refined during visual QA, but all screens must use the tokens rather than hardcoded colors.
+
+Light theme:
+- Background: soft cool off-white, not pure white everywhere.
+- Surface: white or lightly tinted.
+- Elevated surface: solid white or a lightly tinted opaque surface.
+- Primary text: deep charcoal.
+- Secondary text: muted slate.
+- Accent: one recognizable DevSphere blue/violet family accent.
+- Positive: accessible green.
+- Warning: amber.
+- Error: accessible red.
+- Divider: low-contrast cool grey.
+- Borders: subtle solid or tonal grey.
+
+Dark theme:
+- Background: deep charcoal/navy, not absolute black by default.
+- Surface: slightly lighter charcoal.
+- Elevated surface: solid dark surface with a slightly lighter tonal value.
+- Primary text: near-white.
+- Secondary text: muted cool grey.
+- Accent: adjusted brighter accent for contrast.
+- Semantic colors tuned for dark backgrounds.
+- Borders: subtle solid or tonal highlight.
+
+Define semantic tokens such as:
+colorBackground
+colorSurface
+colorSurfaceElevated
+colorBottomNavGlass
+colorBottomNavGlassBorder
+colorTextPrimary
+colorTextSecondary
+colorTextTertiary
+colorAccent
+colorAccentContainer
+colorSuccess
+colorWarning
+colorError
+colorDivider
+colorScrim
+colorCodeBackground
+
+Do not use one fixed text color in both themes.
+
+2.3 Typography
+
+Use a restrained, consistent type scale:
+- Display: only for onboarding/welcome hero text.
+- Headline: page title and major section headings.
+- Title: cards and section labels.
+- Body: primary content.
+- Body small: metadata and supporting information.
+- Label: chips, buttons and compact controls.
+- Code: monospace font with readable line height.
+
+Use system typography or a bundled open font with a valid license. Keep developer code snippets in a monospace family. Avoid excessive font-weight changes.
+
+Text rules:
+- Post body must be comfortable to read.
+- Username and timestamps are secondary metadata.
+- Code snippets must support horizontal scrolling or line wrapping based on code viewer design.
+- Long usernames and project titles must ellipsize without overlapping action buttons.
+- Respect Android font scaling.
+
+2.4 Spacing, sizing and shapes
+
+Use an 8dp-based spacing scale with smaller 4dp increments:
+4, 8, 12, 16, 20, 24, 32, 40, 48.
+
+Common radii:
+- Small chips: 10-12dp.
+- Inputs: 14-18dp.
+- Cards: 18-22dp.
+- Sheets/dialogs: 24-28dp.
+- Floating navigation: fully rounded pill or softly rounded capsule.
+
+Maintain consistent screen horizontal padding, normally 16dp, increasing only for specific large-screen layouts.
+
+Touch targets should be at least 48dp. Icon visuals may be smaller but their interactive hit areas must remain accessible.
+
+2.5 Icons
+
+Use one consistent Lucide-style icon family or a single consistent vector icon set. Do not mix random emoji, platform glyphs and unrelated icon libraries.
+
+Icons must:
+- Have consistent stroke weight.
+- Have consistent optical size.
+- Have selected and unselected states.
+- Include content descriptions for screen readers.
+- Never be the only way to communicate a destructive or critical action.
+
+Use custom vector assets for the DevSphere brand mark and app icon.
+
+2.6 Liquid Glass material rules
+
+Liquid Glass is permitted in exactly one place: the floating main bottom navigation.
+
+The bottom navigation may use:
+- A translucent pill/capsule background.
+- A restrained background blur.
+- A subtle highlight border.
+- A soft, low-elevation shadow.
+- A clear selected-item accent surface.
+
+Every other UI element MUST use non-glass styling:
+- App bars: transparent only where needed to let the page background continue behind the bar; no blur, frosted fill or glass material.
+- Cards and list rows: solid theme surfaces.
+- Inputs and search fields: solid theme surfaces.
+- Bottom sheets and dialogs: solid theme surfaces.
+- Menus, popovers, filters and floating action controls: solid theme surfaces.
+- Profile headers, project panels and media overlays: solid surfaces or deliberate scrims, never glass.
+- Text and code areas: opaque, high-contrast backgrounds.
+
+Transparency of the status/navigation system bars is an edge-to-edge layout behavior, not a Liquid Glass treatment. Do not add blur to system bars.
+
+Provide a Reduce Transparency / Performance mode in Settings. When enabled, remove or greatly reduce blur and translucency from the bottom navigation while preserving its shape, layout and functionality. Keep text contrast unchanged.
+
+Do not create any additional glass components elsewhere in the application.
+
+2.7 Motion and feedback
+
+Use smooth, restrained transitions:
+- Screen navigation: short fade/slide.
+- Bottom navigation selection: subtle pill movement or tint change.
+- Like: small scale/tint animation.
+- Follow: label/state transition.
+- Pull-to-refresh: standard controlled refresh indicator.
+- Sheet: spring-like but not bouncy.
+- Image loading: low-key placeholder-to-image crossfade.
+- Skeletons: subtle shimmer only where it does not drain battery.
+
+Respect system Reduce Motion. Avoid long animations and avoid animation on every list row.
+
+============================================================
+3. EDGE-TO-EDGE SYSTEM BARS, TRANSPARENT APP BAR AND NAVIGATION
+============================================================
+
+This is a high-priority visual requirement. The app must use a deliberate edge-to-edge layout.
+
+3.1 Edge-to-edge window
+
+Configure the single Activity for edge-to-edge rendering using the supported AndroidX Activity APIs for the project's target SDK. Do not rely on deprecated status bar flags.
+
+The screen content should draw behind the status bar and, where appropriate, behind the system navigation area. Apply WindowInsets deliberately in Compose.
+
+Do not allow content to be hidden behind system icons, camera cutouts, gesture navigation or the keyboard.
+
+3.2 Status bar
+
+Default appearance:
+- Transparent status bar.
+- App content/background extends behind it.
+- Status bar icons use dark appearance in light theme and light appearance in dark theme.
+- Icon contrast must be checked on every top-level screen.
+- The status bar must not be a separate thick solid strip.
+
+At the top of a screen, the app bar background may be transparent so the page background continues behind it. When content scrolls beneath it, keep the app bar transparent or switch to a solid theme surface with a subtle divider. Never apply blur, frosted glass or translucent glass styling to an app bar.
+
+Do not set status bar icon color globally without considering theme. Recalculate when theme changes.
+
+For pages with a large image or cover behind the status bar, apply a theme-appropriate gradient/scrim behind status icons. Never let a bright photo make dark icons unreadable or a dark photo make light icons unreadable.
+
+3.3 Transparent app bar
+
+Top app bars should feel integrated with the page:
+- Transparent at the top when appropriate, with no blur or glass material.
+- Content can scroll underneath where appropriate.
+- On scroll, remain transparent or change to a solid theme surface with a subtle bottom divider.
+- Never use a frosted, translucent-glass or blurred app-bar background.
+- Keep title, back arrow, action icons and search controls aligned consistently.
+- Use the same app bar height and horizontal alignment throughout the app unless a deliberate large-title screen is specified.
+- Respect status bar top inset. The app bar content must start below status icon/cutout safe area even though the background is transparent behind it.
+
+Typical compact app bar content height: 56dp, excluding the status-bar inset. Large profile/project hero pages may use a collapsing header, but the navigation/action row remains consistent.
+
+The app bar must not jump in height when scrolling. Only its material/elevation changes.
+
+3.4 System navigation bar
+
+Support both gesture navigation and three-button navigation.
+
+Gesture navigation:
+- Draw the page background behind the navigation gesture area.
+- Use a transparent or theme-matched navigation bar.
+- Keep the floating bottom navigation above the gesture handle and its inset.
+- Do not place tappable controls beneath the system gesture handle.
+
+Three-button navigation:
+- Ensure the system navigation region has enough contrast.
+- Use a theme-matched navigation bar appearance.
+- Keep bottom navigation and content above the system buttons.
+- Do not force a transparent bar if it causes poor contrast or OEM issues.
+
+3.5 IME and keyboard insets
+
+When keyboard opens:
+- Move/resizes the content correctly.
+- Message composer remains above keyboard.
+- Comment composer remains visible.
+- Form fields scroll into view.
+- Floating bottom navigation hides or moves out of the way when appropriate.
+- Do not apply keyboard padding twice.
+- Do not allow the keyboard to cover Send, Submit or Save.
+
+3.6 Cutouts and display shape
+
+Use safe drawing insets for:
+- Camera holes.
+- Notches.
+- Rounded screen corners.
+- Landscape mode.
+- Foldable and tablet layouts.
+
+Test on at least one device with a punch-hole camera and one device using gesture navigation.
+
+============================================================
+4. APP NAVIGATION AND GLOBAL SHELL
+============================================================
+
+4.1 Main bottom navigation
+
+Use five main destinations:
+1. Home
+2. Communities
+3. Create
+4. Messages
+5. Profile
+
+The bottom navigation is the ONLY Liquid Glass component in the entire app. It is a floating translucent capsule:
+- Centered horizontally.
+- Consistent width and height.
+- Positioned above the system navigation inset.
+- Soft border and restrained blur.
+- Selected tab has a subtle accent pill/background.
+- Icons and labels are readable.
+- Unselected items are muted but still clear.
+- Messages shows an unread badge.
+- Do not show a badge for every small event.
+- Create is visually emphasized slightly but not oversized.
+
+The bottom navigation should not cover scrolling content. Add appropriate bottom content padding. Hide it on full-screen flows where it would obstruct the task, such as:
+- Authentication.
+- Onboarding steps where a focused layout is better.
+- Full-screen image viewer.
+- Full-screen assistant conversation if the design requires more space.
+- Certain message conversation layouts.
+- Payment confirmation flow.
+
+5 tabs remain the same across the whole application. Projects are discoverable from Home, Search, Profile and project links; Projects does not become a sixth bottom tab.
+
+4.2 Navigation behavior
+
+Use Navigation Compose with typed routes or a centralized route definition. Preserve back stack sensibly.
+
+Rules:
+- Switching main tabs preserves each tab's navigation state.
+- Returning to Home restores scroll position.
+- Opening a profile from a post and pressing Back returns to the same feed position.
+- Opening a project from a profile and pressing Back restores profile tab/scroll.
+- Deep links open the correct screen after authentication and permission checks.
+- If a deep link points to private content the user cannot access, show a safe unavailable/access-required state. Do not leak private content.
+- Back navigation must close modal/sheet before leaving the screen.
+- Avoid duplicate destinations from repeated taps.
+- Handle process death by restoring safe navigation state, not stale authorization assumptions.
+
+4.3 Global app shell
+
+The app shell provides:
+- Theme-aware background.
+- Transparent, non-glass app bar behavior.
+- Main navigation.
+- Snackbar/notice host.
+- Global network status indicator.
+- Global session expiry handling.
+- Notification/deep-link routing.
+- Shared modal/sheet host where practical.
+
+The global offline indicator should be subtle. For example, a small “Offline · showing saved content” banner or status chip. Do not block the app with a full-screen offline error when cached content exists.
+
+============================================================
+5. STARTUP, SPLASH, AUTHENTICATION AND SESSION
+============================================================
+
+5.1 Launch and startup
+
+Use Android 12+ system splash screen API with the DevSphere mark. Keep the splash simple and fast.
+
+Startup sequence:
+1. Initialize lightweight dependency container.
+2. Read local theme and accessibility preferences.
+3. Open Room database.
+4. Read locally stored session metadata without exposing tokens.
+5. Render the correct initial state immediately.
+6. Start a background connectivity/session refresh.
+7. Navigate to cached authenticated Home if the local session is still eligible for offline display.
+8. If refresh returns 401/invalid session, securely clear the session and show sign-in. Do not show another user's cached account after logout.
+9. If no session exists, show authentication.
+
+Do not wait for a network call before rendering the first screen. Do not perform heavy database migrations, large image decoding or AI initialization on the main thread.
+
+5.2 Authentication screens
+
+Registration:
+- Display name.
+- Unique username.
+- Email.
+- Password.
+- Confirm password if desired.
+- Password visibility toggle.
+- Terms and privacy agreement.
+- Clear inline validation.
+- Submit/loading state.
+- Friendly errors for duplicate username/email and weak password.
+
+Login:
+- Email.
+- Password.
+- Show/hide password.
+- Forgot password.
+- Sign in button.
+- Register link.
+- Loading and server error state.
+
+Forgot password:
+- Email input.
+- Submit reset request.
+- Generic confirmation that avoids revealing whether an account exists.
+- Server-driven next steps.
+
+Email verification:
+- Show verification pending state.
+- Resend action with cooldown.
+- Refresh verification status.
+- Do not let the client mark the email verified by itself.
+
+5.3 Token/session strategy
+
+The server issues a short-lived access token and a refresh credential according to the API contract.
+
+Android:
+- Store credentials encrypted using Android Keystore-backed encryption.
+- Never store password.
+- Never write access or refresh tokens to ordinary Room tables, logs, analytics, crash reports or backups.
+- Use a single token manager with synchronized refresh.
+- Refresh before expiry where appropriate.
+- On concurrent 401 responses, perform one refresh operation and retry safe requests once.
+- Prevent infinite refresh loops.
+- On refresh failure, clear credentials and transition to signed-out state.
+- Logout revokes the server session and clears local credentials/cache according to account-switch policy.
+- Logout-all invokes server revocation and clears local session.
+
+Do not assume browser HttpOnly cookies are suitable for a native Android app. Use the explicit mobile bearer-token contract.
+
+5.4 Account switching and privacy
+
+On logout or account switch:
+- Stop user-specific sync workers.
+- Cancel or isolate pending operations belonging to the old account.
+- Clear sensitive user-specific cache if policy requires.
+- Never show old account messages or private project data under the new account.
+- Clear FCM token association on server where appropriate.
+- Remove old notification deep-link state.
+- Keep only safe non-personal static catalogues.
+
+============================================================
+6. ONBOARDING AND DEVELOPER IDENTITY
+============================================================
+
+Onboarding is shown after account creation and verification as required by server policy. It should feel like creating a developer identity, not filling a long registration form.
+
+Use a progress indicator and clear step title. Save progress after each completed step. Support Back and Skip where allowed. Do not force optional profile fields.
+
+Step 1: What do you build? Multi-select:
+- Web Development
+- Mobile Development
+- Backend Development
+- Full-stack Development
+- AI & Machine Learning
+- UI/UX Design
+- Game Development
+- Cybersecurity
+- Cloud & DevOps
+- Data Engineering
+- Embedded Systems
+- Other
+
+Step 2: Technologies
+- Dynamically show technology groups based on selected specializations.
+- Searchable multi-select chips.
+- Group languages, frameworks, databases, cloud and tools.
+- Allow custom technology suggestions if supported by server policy.
+- Store canonical IDs from the catalogue, not only display text.
+- Do not show unrelated technologies for every user.
+
+Examples:
+Web: HTML, CSS, JavaScript, TypeScript, React, Next.js, Vue, Angular, Svelte, Tailwind CSS, Node.js, Express, PostgreSQL, MongoDB, Firebase, Git, Docker, Vercel, Netlify.
+Mobile: Kotlin, Java, Swift, Dart, Jetpack Compose, Flutter, React Native, Firebase, Supabase, Android Studio, Xcode, Git.
+AI/ML: Python, R, Julia, TensorFlow, PyTorch, Keras, Jupyter, Hugging Face, OpenCV, LLMs, Generative AI, Computer Vision.
+
+Step 3: Experience level:
+- Beginner.
+- Intermediate.
+- Advanced.
+- Professional.
+
+This is self-declared, not a verified credential.
+
+Step 4: Interests:
+- Open source.
+- Building startups.
+- AI.
+- Learning technologies.
+- Developer communities.
+- Software architecture.
+- Mobile apps.
+- Web apps.
+- UI/UX.
+- Cloud.
+- Cybersecurity.
+- Programming tutorials.
+
+Step 5: Goals:
+- Share development journey.
+- Discover developers.
+- Showcase projects.
+- Join collaborative projects.
+- Join communities.
+- Learn from others.
+- Share technical knowledge.
+
+Step 6: Developer identity:
+- Profile picture (optional).
+- Short bio.
+- Country/city (optional).
+- GitHub (optional).
+- Portfolio (optional).
+- LinkedIn (optional).
+
+Step 7: Finish:
+- Show a short profile preview.
+- Explain the feed will improve as the user interacts.
+- Complete onboarding through the server.
+- Load recommended developers, communities and projects.
+
+The user can edit all answers later in Profile > Edit Profile. Incomplete profiles can still use the app unless a specific server-controlled action requires a field.
+
+============================================================
+7. HOME AND PERSONALIZED DEVELOPER FEED
+============================================================
+
+7.1 Home screen layout
+
+Top:
+- Transparent, non-glass app bar.
+- DevSphere logo/wordmark or compact Home title.
+- Search icon.
+- Notifications icon with unread badge.
+- Optional assistant shortcut.
+
+Below:
+- Optional compact “What are you building?” composer card.
+- Feed filter: For You / Following / Latest.
+- Optional topic chips based on onboarding and recent interests.
+- Feed list.
+
+Do not make Home look like an analytics dashboard. Keep the feed content-first.
+
+7.2 Feed card design
+
+Each post card:
+- Author avatar.
+- Display name.
+- @username.
+- Verification/role indicator only if server provides one.
+- Time metadata.
+- Follow state/action where relevant.
+- More menu.
+- Post text with readable line spacing.
+- Hashtags and mentions rendered as tappable spans.
+- Up to the allowed number of images in a responsive gallery.
+- Image viewer on tap.
+- Like count, comment count and repost count when supplied.
+- Like, comment, repost/share, bookmark actions.
+- Clear loading/optimistic state.
+- Report/hide actions in overflow menu.
+
+Keep cards clean and low-shadow. Use spacing and subtle separators rather than thick outlines.
+
+7.3 Feed states
+
+- Initial local cache: display immediately.
+- First install with no cache: skeleton placeholders.
+- Refreshing: small indicator; do not blank the list.
+- Offline with cache: display cached feed and a subtle offline label.
+- Offline without cache: explain that the feed will appear after connection; allow retry.
+- Empty personalized feed: recommend developers, communities and projects.
+- Error: preserve old content and show retry affordance.
+- Pull to refresh: refresh first page and update cache.
+- Pagination: load more only near list end; deduplicate IDs.
+
+7.4 Feed personalization
+
+The server controls recommendation ranking. The app sends the selected feed mode and cursor. The app may store the user's feed preference locally.
+
+Gemini is not called directly by Android and must not be invoked on every feed request. The server may use onboarding, follows, skills, interests and permitted interactions to generate recommendations. Never expose private messages or inaccessible private project/community content to recommendation systems.
+
+7.5 Optimistic interactions
+
+For likes, bookmarks and reposts:
+- Update UI immediately.
+- Save an operation in the local outbox when offline or during a transient network failure.
+- Send to server with an idempotency key or stable client operation ID where supported.
+- Reconcile with server response.
+- If server rejects, revert the optimistic state and show a clear message.
+- Never permanently assume a mutation succeeded merely because the button was tapped.
+
+============================================================
+8. CREATE, POSTS, COMMENTS AND SOCIAL ACTIONS
+============================================================
+
+8.1 Create menu
+
+The center Create tab opens a custom Compose creation surface with:
+- Create a post.
+- Share a project update where authorized.
+- Create a project.
+- Create a community, if allowed.
+
+Do not add video, live, audio or job creation.
+
+8.2 Post composer
+
+- Text input with character count.
+- Attach image button.
+- Multi-image selection using Android Photo Picker.
+- Image previews with remove/reorder.
+- Mention suggestions.
+- Hashtag recognition.
+- Visibility selector if supported.
+- Post button.
+- Draft autosave locally.
+- Upload progress and retry.
+- Clear upload failure state.
+
+Images are uploaded using the server's signed Cloudinary workflow:
+1. Android requests POST /uploads/images/sign.
+2. Server validates authenticated user, file purpose, MIME type and size; returns a short-lived signed upload instruction.
+3. Android uploads the image directly to the provider using only the short-lived signature and required parameters returned by the server.
+4. Android calls POST /uploads/images/complete.
+5. Server verifies provider asset details and associates the asset with the authenticated user.
+6. Android uses the resulting asset ID in post/project/community requests.
+
+The server must never accept an arbitrary client-supplied secure URL as proof of ownership. Validate upload completion against provider records and the signed upload intent.
+
+Do not put Cloudinary API secret in the APK.
+
+8.3 Comments and replies
+
+- Comment list is paginated.
+- Composer remains visible above keyboard.
+- Replies are nested with sensible depth.
+- Long threads can open a dedicated thread screen.
+- Optimistic comment creation with pending indicator.
+- Edit/delete only own comments or permitted moderator actions.
+- Like comment.
+- Mention links.
+- Report action.
+- Cached thread can be viewed offline; new comment queues for later only if policy allows.
+
+8.4 Share/repost
+
+Use Android Sharesheet for external sharing of public URLs. Internal reposts use the server repost endpoint. Never expose private post content in an external share URL.
+
+============================================================
+9. DEVELOPER PROFILES AND AUTOMATIC RELATIONSHIP STATES
+============================================================
+
+This section is critical: profile actions must always reflect the actual relationship status returned by the server and local cache. Do not show an incorrect Follow button if the user already follows that developer, has a pending request, is blocked, or is already a member/friend according to the server model.
+
+9.1 Profile screen
+
+Profile header:
+- Cover image.
+- Avatar.
+- Display name.
+- @username.
+- Bio.
+- Location only if public.
+- Primary specialization.
+- Experience level if user chose to display it.
+- Skills/technology chips.
+- Follower count.
+- Following count.
+- Optional external links.
+- More menu.
+
+Profile tabs:
+- Posts.
+- Projects.
+- Photos.
+- About.
+
+Project sub-sections:
+- Created by me.
+- Contributing to.
+
+Show project membership publicly only if the member's privacy preference permits it.
+
+9.2 Relationship state model
+
+The current API contract is based on follow/follow-request relationships, not a mutual-friend system. Do not invent a separate friendship relationship unless the server API is deliberately extended to support it.
+
+For each viewed profile, resolve the relationship from the server's profile response or a relationship endpoint included in the API contract. Cache the latest relationship state locally, scoped by the authenticated account.
+
+Possible states:
+- SELF: this is the signed-in user's own profile. Show Edit Profile.
+- NOT_FOLLOWING: show Follow.
+- FOLLOWING: show Following, with an option to Unfollow.
+- REQUEST_PENDING: show Requested; allow Cancel Request only if server supports it.
+- FOLLOWED_BY: show “Follows you” as secondary information.
+- MUTUAL: show “Following” plus “Follows you” or a mutual indicator. This is still a mutual follow, not a separate friendship.
+- BLOCKED_BY_ME: show restricted/blocked state and unblock only on the blocker's own settings/profile context.
+- BLOCKED_BY_THEM: show unavailable/restricted state without exposing private details.
+- PRIVATE_REQUIRES_APPROVAL: show Request to Follow.
+- UNAVAILABLE: user deleted, suspended or inaccessible.
+
+The server response is authoritative. The UI must not derive a final state only from counts or a stale local assumption.
+
+9.3 Automatic status display
+
+Whenever a profile is opened:
+1. Read cached profile and relationship status from Room.
+2. Render the correct cached action immediately.
+3. Fetch the latest profile/relationship response in the background.
+4. Update Room.
+5. UI automatically updates from Room Flow.
+6. If the user taps Follow while a request is already pending, do not submit a duplicate.
+7. If server returns 409 duplicate/conflict, refresh relationship state and show the correct action rather than a generic error.
+
+If the user follows someone on one device, the next refresh on another device must update the action. If a push event for relationship changes is supported, it may trigger targeted refresh, but push payload itself must not be treated as the complete source of truth.
+
+When the app is offline, show the last known state with a small stale/offline indication if useful. Do not falsely claim a relationship change has been confirmed by the server.
+
+9.4 Profile action behavior
+
+- Follow: call POST /profiles/{userId}/follow.
+- Unfollow: call DELETE /profiles/{userId}/follow.
+- Follow request accept/decline: call the corresponding request endpoint.
+- Block/unblock: call user block endpoint.
+- Report: call user report endpoint.
+- Message: open an existing conversation or create a message request according to privacy and server response.
+
+9.5 Profile cache privacy
+
+Cache public profile fields. Private profile data and private links must only be stored after authorized server response and must be removed or invalidated when access is revoked. Never expose email or private location fields on public profile screens.
+
+============================================================
+10. COMMUNITIES
+============================================================
+
+10.1 Communities home
+
+Sections:
+- Recommended.
+- Popular.
+- New.
+- Joined.
+- Search.
+- Categories and technology tags.
+
+Community cards:
+- Cover/avatar.
+- Name.
+- Short description.
+- Category.
+- Member count.
+- Visibility indicator.
+- Join/Request/Joined state.
+- Optional recent activity metadata.
+
+10.2 Community visibility
+
+Public:
+- Discoverable.
+- Public details and permitted posts may be visible to non-members.
+- Joining may be immediate.
+
+Private:
+- Visible according to server discovery policy.
+- Content visible only to authorized members.
+- Join request requires approval if configured.
+
+Hidden:
+- Not included in public discovery.
+- Access only by invitation or permitted direct route.
+
+Never cache private community posts for users who no longer have access. On membership revocation, invalidate private cached content and stop related sync.
+
+10.3 Community detail
+
+Tabs/sections:
+- About.
+- Posts.
+- Members (visibility controlled by server).
+- Rules.
+- Moderator/owner actions where authorized.
+
+Community actions:
+- Join.
+- Request to join.
+- Cancel request if supported.
+- Leave.
+- Report.
+- Share public community link.
+- Create post if member permission allows.
+
+10.4 Create/edit community
+
+Fields:
+- Name.
+- Unique slug where required.
+- Description.
+- Category.
+- Visibility: public/private/hidden.
+- Rules.
+- Image/cover.
+- Save/publish.
+
+All community creation and membership permissions are validated server-side.
+
+============================================================
+11. PROJECT DISCOVERY AND COLLABORATION
+============================================================
+
+11.1 Project discovery
+
+Projects are a core part of DevSphere but are not a marketplace.
+
+Project discovery filters:
+- Search.
+- Category.
+- Technologies.
+- Open to contributors.
+- Project status.
+- Recent.
+- Recommended.
+- Followed developers' projects.
+
+Cards show:
+- Logo/cover.
+- Project title.
+- Summary.
+- Owner.
+- Technologies.
+- Status.
+- Contributor count.
+- Collaboration open/closed indicator.
+- View project action.
+
+11.2 Project details
+
+Sections:
+- Overview.
+- Technologies.
+- Contributors.
+- Activity.
+- Discussions.
+- Resources.
+
+Actions:
+- Follow project.
+- Share public project.
+- Request to contribute.
+- Open workspace if a member.
+- Manage if owner/admin.
+
+Project visibility and membership are always checked by server.
+
+11.3 Contribution application
+
+Form:
+- Requested role: frontend, backend, full-stack, Android, iOS, UI/UX, database, AI/ML, QA/testing, documentation or other.
+- Introduction.
+- Contribution plan.
+- Skills.
+- Previous projects (optional).
+- GitHub/portfolio (optional).
+- Availability: full-time, part-time, weekends, flexible.
+- Optional message.
+
+Show:
+- Validation.
+- Submission loading.
+- Duplicate pending request state.
+- Success confirmation.
+- My Applications link.
+
+Applicant can view status and withdraw where allowed. Owner/admin can review profile, skills, projects and proposal, then accept or decline.
+
+On acceptance, server creates project membership and returns the resulting role. Android refreshes project details and membership state. Never grant workspace access based only on a local accepted button animation.
+
+11.4 Project workspace
+
+Available only to authorized project members:
+- Overview.
+- Team.
+- Discussions.
+- Updates/activity.
+- Resources.
+- Applications (owner/admin only).
+- Settings (owner/admin only).
+
+Accepted contributors can publish development updates, start discussions, share permitted photos and participate in development conversations.
+
+Roles:
+- Owner: full control.
+- Admin: manage project and members within server permissions.
+- Contributor: participate and publish updates/discussions.
+- Viewer: read permitted workspace content.
+
+Owner/admin can invite members, assign permitted roles, close applications, remove members and transfer ownership where allowed.
+
+11.5 Project membership state
+
+On every project detail load, show the server-confirmed state:
+- OWNER.
+- ADMIN.
+- CONTRIBUTOR.
+- VIEWER.
+- APPLICATION_PENDING.
+- APPLICATION_DECLINED.
+- INVITED.
+- NOT_MEMBER.
+- COLLABORATION_CLOSED.
+- PROJECT_PRIVATE_OR_UNAVAILABLE.
+
+The UI must never show “Open Workspace” for a non-member. Cached membership can display offline, but the server must authorize every workspace API request.
+
+============================================================
+12. MESSAGES AND DIRECT MESSAGING
+============================================================
+
+12.1 Messages tab
+
+Show:
+- Conversation list.
+- Avatar.
+- Name.
+- Last message preview, only if privacy preference allows.
+- Last activity time.
+- Unread count.
+- Message request section.
+- Search conversations.
+
+12.2 Conversation screen
+
+- Transparent, non-glass app bar with back, avatar/name and profile shortcut.
+- Message list grouped by date.
+- Incoming and outgoing bubbles with restrained styling.
+- Sending, sent, failed and read states where supported.
+- Composer at bottom.
+- Text input.
+- Image attachment only if the API contract allows it.
+- Send button.
+- Retry failed message.
+- Scroll-to-latest control when appropriate.
+
+Do not add video/audio calls in v1.
+
+12.3 Offline messaging
+
+Messages must be locally persisted. A message composed offline may be queued with a stable clientMessageId. When online:
+- Sync worker sends the message.
+- Server deduplicates using clientMessageId.
+- Local pending message reconciles to server message ID and timestamps.
+- Retry only transient failures.
+- Do not duplicate messages after process death or retry.
+
+If recipient privacy rules prevent a new conversation, show the server's message-request or unavailable result. Never bypass message request rules.
+
+12.4 Message requests and spam controls
+
+- Incoming requests separated from accepted conversations.
+- Accept, decline or block requester.
+- Rate limit repeated requests.
+- Do not expose private message content in push notifications unless user enabled previews.
+- Push payload should contain conversation ID/message ID and safe display metadata, not full private message body by default.
+
+12.5 Read receipts and typing
+
+Use API only where supported. Typing state is ephemeral and should not be persisted as durable chat content. Avoid polling too frequently. Use an efficient server-supported real-time mechanism if added later; the current API may use short-lived refresh/polling with backoff.
+
+============================================================
+13. NOTIFICATIONS AND PUSH
+============================================================
+
+13.1 Notification center
+
+Notification screen grouped by:
+- Today.
+- Earlier.
+- Older.
+
+Notification examples:
+- New follower.
+- Follow request.
+- Follow request accepted.
+- Like.
+- Comment/reply.
+- Mention.
+- Community join request/approval.
+- Project contribution application.
+- Project application accepted/declined.
+- Project invitation.
+- Project discussion/update.
+- New direct message.
+- Support payment receipt.
+- Security alert.
+- Achievement.
+- Platform announcement.
+
+Each item:
+- Actor/avatar where appropriate.
+- Clear event text.
+- Timestamp.
+- Read/unread state.
+- Tap destination.
+- Safe fallback if target was deleted or is no longer accessible.
+
+13.2 FCM registration
+
+At suitable time after sign-in and permission explanation:
+1. Request Android notification permission where required by OS version.
+2. Obtain FCM token from Firebase Messaging SDK.
+3. Register with POST /devices/push-tokens using deviceId, platform=android, provider=fcm, token and appVersion.
+4. On token refresh, call POST /devices/push-token/refresh.
+5. On logout/device removal, unregister/deactivate according to API.
+6. Handle token rotation and invalid token responses.
+
+Never send FCM credentials from Android.
+
+13.3 Push handling
+
+Handle:
+- Foreground notifications.
+- Background notifications.
+- App process killed.
+- User taps notification.
+- Duplicate delivery.
+- Expired/deleted target.
+- User logged out.
+- Wrong account currently active.
+
+Push should deep-link to the correct screen after authentication and authorization checks. Do not trust the payload as permission proof.
+
+13.4 In-app notification is source of truth
+
+The server must create a durable notification record and outbox event before asynchronous FCM delivery. Push delivery is best effort and cannot be guaranteed because devices may be offline, notifications disabled or OS delivery delayed.
+
+On notification tap:
+- Fetch the current resource.
+- Check access.
+- Mark notification read through server.
+- Navigate only if allowed.
+- If inaccessible, show a safe unavailable message.
+
+13.5 Notification preferences
+
+Settings allow:
+- Master push toggle.
+- In-app notifications.
+- Category toggles.
+- Quiet hours.
+- Message preview show/hide.
+- Announcement preferences where supported.
+
+============================================================
+14. GEMINI DEV ASSISTANT
+============================================================
+
+14.1 Assistant entry points
+
+- Home app bar assistant shortcut.
+- Optional floating assistant shortcut on suitable screens.
+- Dedicated Assistant screen.
+- Contextual “Ask Dev Assistant” action from project or learning content where appropriate.
+
+Do not add another bottom navigation tab.
+
+14.2 Assistant capabilities
+
+- Explain code.
+- Debug errors.
+- Generate code.
+- Explain architecture.
+- Help plan projects.
+- Create documentation.
+- Explain APIs/databases.
+- Teach technologies.
+- Help write technical posts.
+- Help reason about performance and security.
+
+14.3 Assistant conversation UI
+
+- Conversation list.
+- New conversation.
+- Rename.
+- Delete.
+- Message bubbles with markdown.
+- Syntax-highlighted code blocks.
+- Copy code.
+- Copy answer.
+- Regenerate.
+- Stop generation.
+- Helpful/not helpful feedback.
+- Usage/quota information.
+- Loading and provider failure states.
+
+Use a clear distinction between user text and assistant output. Code must remain selectable and copyable.
+
+14.4 Server communication
+
+All AI requests go through:
+- POST /ai/chat.
+- GET /ai/conversations.
+- POST /ai/conversations.
+- GET /ai/conversations/{conversationId}.
+- GET /ai/conversations/{conversationId}/messages.
+- PATCH /ai/conversations/{conversationId}.
+- DELETE /ai/conversations/{conversationId}.
+- POST /ai/messages/{messageId}/feedback.
+- POST /ai/messages/{messageId}/regenerate.
+- GET /ai/usage.
+- GET /ai/suggestions.
+
+Gemini API key remains server-side. Android never calls Google Gemini directly.
+
+14.5 Offline behavior
+
+Cached assistant conversations may be viewed offline. Do not pretend a new AI answer can be generated offline unless an actual on-device model is intentionally included. Show “Connect to the internet to ask Dev Assistant.”
+
+Do not silently queue an AI prompt and later run it without the user knowing. If deferred sending is supported, clearly label it as queued and require the user to understand that it will be sent later.
+
+AI cannot publish a post, send a DM, accept a project application, change roles or make a payment without a separate explicit user action and server authorization.
+
+============================================================
+15. SUPPORT THE APP AND LIPILA
+============================================================
+
+15.1 Support screen
+
+Explain that contributions are voluntary and help fund:
+- Hosting and infrastructure.
+- Database and storage.
+- AI usage.
+- Notifications.
+- Security and maintenance.
+- Future platform improvements.
+
+Suggested amounts in ZMW:
+K10, K20, K50, K100, K200, K500, plus custom amount.
+
+Provide:
+- Amount selector.
+- Custom amount.
+- Anonymous option.
+- Public supporter badge opt-in.
+- Clear voluntary contribution explanation.
+- Continue to payment.
+- Pending/processing/success/failure states.
+- Receipt.
+- Contribution history.
+
+Support must not buy better feed ranking, moderation privilege, project access, ownership, special influence or employment.
+
+15.2 Payment safety
+
+Android creates contribution using POST /support/contributions with amountMinor, currency=ZMW and preferences. The server initiates Lipila and returns provider instructions.
+
+Android must:
+- Display only payment instructions returned by server.
+- Never mark payment successful from a redirect, user tap or local assumption.
+- Poll status with controlled backoff or refresh on return.
+- Show pending until server confirms.
+- Display receipt only after verified success.
+- Handle cancelled, failed, refunded and processing states.
+- Prevent duplicate submission with Idempotency-Key and a disabled submit state.
+
+The server verifies provider webhook signatures, idempotency and final provider status. Payment state is server-authoritative.
+
+Offline:
+- Do not queue a payment initiation for automatic future execution.
+- Tell user to reconnect before continuing.
+- Never claim a contribution was received offline.
+
+============================================================
+16. SEARCH AND DISCOVERY
+============================================================
+
+Search supports:
+- Developers.
+- Posts.
+- Projects.
+- Communities.
+- Technologies.
+- Hashtags/topics.
+
+UI:
+- Search field.
+- Recent searches.
+- Suggested categories.
+- Results tabs or filters.
+- Clear empty state.
+- Pagination.
+- Search history clear control.
+
+Debounce keystrokes. Cancel stale requests when a newer query arrives. Cache recent successful results for a short, explicit freshness period. Do not cache private search results across accounts.
+
+Use server search endpoint:
+GET /search?q=...&type=...&cursor=...&limit=...
+
+Do not build a full search index on Android. The server owns search indexing.
+
+============================================================
+17. SETTINGS, PRIVACY AND ACCOUNT MANAGEMENT
+============================================================
+
+Settings sections:
+- Account.
+- Edit profile.
+- Developer identity.
+- Privacy.
+- Notifications.
+- Appearance.
+- Accessibility and performance.
+- Data and storage.
+- Security and sessions.
+- Support the App.
+- Help and feedback.
+- About DevSphere.
+- Terms and privacy.
+- Log out.
+- Delete account.
+
+Appearance:
+- System default.
+- Light.
+- Dark.
+
+Accessibility/performance:
+- Reduce transparency.
+- Reduce motion.
+- Data saver.
+- Image loading preference.
+- Text size follows system.
+- Optional autoplay is not needed because no video feed exists.
+
+Privacy:
+- Private account.
+- Online status.
+- Show projects.
+- Show memberships.
+- Message request controls.
+- Blocked users.
+
+Account:
+- Email display.
+- Verification status.
+- Change password through server-supported flow.
+- Active sessions.
+- Logout current session.
+- Logout all sessions.
+- Delete account with explicit confirmation and server policy.
+
+Data and storage:
+- Cached data size.
+- Clear image cache.
+- Clear non-essential cached data.
+- Do not clear pending user-authored content without warning.
+- Show pending sync operations and allow retry/cancel where safe.
+
+============================================================
+18. OFFLINE-FIRST DATA STRATEGY
+============================================================
+
+This is one of the most important engineering requirements.
+
+18.1 Core rule: local first, refresh second
+
+For every screen with cached data:
+1. Subscribe to Room Flow.
+2. Render cached records immediately.
+3. Start remote refresh without blocking rendering.
+4. Save successful remote response to Room in a transaction.
+5. Room emits updated records.
+6. UI updates automatically.
+7. Preserve old content if refresh fails.
+
+Do not show a full-screen spinner every time a screen opens. Use skeletons only when no local data exists.
+
+18.2 Local database
+
+Use Room with explicit entities, indexes, foreign keys where appropriate and migrations.
+
+Suggested tables:
+- UserEntity.
+- UserRelationshipEntity.
+- ProfileEntity.
+- ProfileLinkEntity.
+- PostEntity.
+- PostMediaEntity.
+- PostReactionEntity.
+- BookmarkEntity.
+- CommentEntity.
+- CommunityEntity.
+- CommunityMembershipEntity.
+- CommunityPostEntity.
+- ProjectEntity.
+- ProjectMembershipEntity.
+- ProjectApplicationEntity.
+- ProjectDiscussionEntity.
+- ProjectResourceEntity.
+- ConversationEntity.
+- MessageEntity.
+- MessageRequestEntity.
+- NotificationEntity.
+- DeviceRegistrationEntity (store only non-secret device metadata; never put FCM credentials in logs).
+- SearchHistoryEntity.
+- CatalogueEntity.
+- AssistantConversationEntity.
+- AssistantMessageEntity.
+- SupportContributionEntity.
+- PendingOperationEntity.
+- SyncStateEntity.
+- CachedPageEntity where necessary.
+
+Use stable server IDs as primary keys. For records created offline, use a UUID client ID and reconcile with server ID when accepted.
+
+18.3 Cache metadata
+
+For cached resources, track:
+- fetchedAt.
+- updatedAt from server.
+- expiresAt or freshness policy where applicable.
+- lastSuccessfulSync.
+- stale flag or compute staleness from timestamps.
+- accountId/owner scope for user-specific records.
+- pagination cursor.
+- cache schema version if needed.
+
+Do not make every entity carry redundant metadata if a related sync table is cleaner.
+
+18.4 Cache-first fetch policy
+
+Implement a common repository pattern:
+- observeCached(): Flow<List<Model>>.
+- refresh(): suspend Result.
+- observeDetail(id): Flow<Model?>.
+- refreshDetail(id): suspend Result.
+- mutate(): optimistic local update plus queued/remote operation.
+
+For list screens:
+- Load cached page immediately.
+- Refresh first page in background.
+- Preserve scroll position.
+- Append remote pages only when user scrolls near end.
+- Deduplicate by server ID.
+- Keep cursor per feed type/query.
+
+18.5 Freshness policy
+
+Suggested initial cache policy, adjustable through measurement:
+- Public catalogues and static app configuration: long-lived cache, refresh periodically. Server may use a 30-day cache for truly stable catalogues; Android must still support version/ETag refresh.
+- Public profiles: display cache immediately; refresh on open, with a short freshness window.
+- Feed first page: display cache immediately; refresh on Home entry or user refresh, with request coalescing.
+- Older feed pages: keep cached until invalidated or memory/storage pressure.
+- Communities/projects: cache public metadata; refresh detail when opened.
+- Private community/project data: cache only while authorized; revalidate membership/access on refresh and invalidate after revocation.
+- Messages: persist locally for offline reading; sync unread/new messages on foreground and through supported push triggers.
+- Notifications: cache list and unread count; refresh on foreground and push.
+- AI conversations: cache for viewing; refresh when opened.
+- Payments: cache status for display but always refresh status before claiming final success.
+- Account/session: never use a long stale cache to authorize sensitive actions.
+
+Never apply a blanket 30-day cache to all API responses. The server's 30-day cache policy applies only to stable public data. Authorization and personal data must remain uncached or short-lived according to their sensitivity.
+
+18.6 Cache invalidation
+
+Invalidate or refresh:
+- Profile after profile edit.
+- Relationship after follow/unfollow/request.
+- Feed after post creation/deletion or relevant action.
+- Project detail after membership/application decision.
+- Community detail after membership or moderation change.
+- Conversation list after new message.
+- Notification count after notification read.
+- Session data after logout or token revocation.
+- Private content after membership revocation or account switch.
+
+Use targeted invalidation, not clearing the entire database for every mutation.
+
+============================================================
+19. BACKGROUND SYNC AND OFFLINE OUTBOX
+============================================================
+
+19.1 WorkManager
+
+Use WorkManager for durable work that must survive process death:
+- Pending post upload/publish where safe.
+- Pending comment send.
+- Like/bookmark/repost reconciliation.
+- Follow/unfollow if the server contract and product policy allow deferred execution.
+- Message send.
+- Image upload continuation where provider signature remains valid; otherwise request a new signature.
+- Refresh stale content when constraints permit.
+- Cleanup expired temporary files and stale cache.
+
+Set network constraints and exponential backoff. Use unique work names to prevent duplicate workers.
+
+Do not use WorkManager for high-frequency polling or real-time typing.
+
+19.2 Pending operation outbox
+
+Create a local PendingOperationEntity with:
+- operationId (UUID).
+- accountId.
+- operationType.
+- targetId.
+- serialized safe request payload.
+- createdAt.
+- retryCount.
+- nextAttemptAt.
+- status: queued, running, succeeded, failed, cancelled, needs_user_action.
+- lastErrorCode.
+- idempotencyKey/clientMessageId.
+
+Do not store secrets or payment credentials in the outbox.
+
+19.3 Safe queue policy
+
+May be queued when offline, with clear pending UI:
+- Draft post publish after user explicitly tapped Post.
+- Comment/reply send after explicit submit.
+- Message send after explicit Send.
+- Like/unlike.
+- Bookmark/unbookmark.
+- Repost/unrepost.
+- Follow/unfollow only if duplicate ordering and server idempotency are handled correctly.
+
+Must not be silently queued for automatic future execution:
+- Payment initiation.
+- Password changes/reset.
+- Account deletion.
+- Accepting/declining project applications.
+- Changing roles or ownership.
+- Moderation actions.
+- Security/session revocation.
+- Actions whose permissions may change before reconnection unless the UI clearly asks for reconfirmation.
+
+For private membership requests or sensitive operations, prefer requiring connection.
+
+19.4 Ordering and conflict handling
+
+- Preserve order for operations on the same target when order matters.
+- Coalesce toggles: like then unlike before sync should not produce unnecessary duplicate requests if final intent is clear.
+- Do not reorder message sends within one conversation.
+- Retry network timeouts with idempotency.
+- Do not retry validation errors indefinitely.
+- On 401, refresh session once, then retry only safe idempotent operations.
+- On 403/404, mark operation rejected and refresh access state.
+- On 409, fetch authoritative state and reconcile.
+- On 422, show actionable validation error.
+- On 429, honor Retry-After if supplied.
+- On 5xx, retry with exponential backoff and jitter.
+
+19.5 User-visible sync state
+
+For pending items:
+- Show a small clock/pending indicator.
+- Show failed state with Retry.
+- Keep user's text/draft if publishing fails.
+- Explain if the user must edit or reconnect.
+- Do not display a success toast before server confirmation for operations that require confirmation.
+
+============================================================
+20. NETWORK LAYER AND SERVER COMMUNICATION CONTRACT
+============================================================
+
+20.1 Base URL and endpoints
+
+Production:
+    https://devsphereio.netlify.app/api/v1/
+
+Use Retrofit interfaces grouped by feature:
+- AuthApi.
+- OnboardingApi.
+- ProfilesApi.
+- PostsApi.
+- UploadsApi.
+- CommunitiesApi.
+- ProjectsApi.
+- MessagingApi.
+- NotificationsApi.
+- DiscoveryApi.
+- AssistantApi.
+- SupportApi.
+
+Admin and internal APIs must not be called by the ordinary mobile client. They are for authorized admin surfaces or server-to-server operations only.
+
+20.2 HTTP behavior
+
+- HTTPS only.
+- JSON request/response bodies.
+- UTF-8.
+- Explicit connect/read/write/call timeouts.
+- Safe retry policy.
+- Request ID capture from response metadata/headers.
+- Structured error parsing.
+- Cursor-based pagination.
+- Idempotency-Key for supported mutations.
+- Client app version and platform headers.
+- Locale/timezone headers only where useful and privacy-appropriate.
+
+Suggested headers:
+Authorization: Bearer <short-lived-access-token>
+Content-Type: application/json
+Accept: application/json
+X-Client-Platform: android
+X-App-Version: <version>
+X-Request-Id: <client-generated-uuid>
+Idempotency-Key: <uuid> (for operations requiring idempotency)
+
+Never log Authorization, refresh tokens, private message text, payment instructions or full personal data.
+
+20.3 API response envelope
+
+Follow the server contract:
+
+Success:
+{
+  "success": true,
+  "data": {},
+  "meta": {
+    "requestId": "...",
+    "timestamp": "...",
+    "pagination": {
+      "nextCursor": null,
+      "hasMore": false,
+      "limit": 20
+    }
+  }
+}
+
+Error:
+{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Human-readable message",
+    "retryable": false,
+    "details": []
+  },
+  "meta": {
+    "requestId": "...",
+    "timestamp": "..."
+  }
+}
+
+The exact payload fields must be aligned with the final deployed OpenAPI specification. Do not assume every response contains a pagination object when not applicable.
+
+20.4 API endpoint inventory used by Android
+
+System:
+GET /health
+GET /ready (diagnostics only; not a routine mobile polling endpoint)
+GET /app/config
+GET /app/bootstrap
+GET /catalog/specializations
+GET /catalog/technologies
+GET /catalog/interests
+GET /catalog/experience-levels
+GET /catalog/project-categories
+GET /catalog/contributor-roles
+GET /catalog/achievement-definitions
+GET /legal/documents
+
+Authentication:
+POST /auth/register
+POST /auth/login
+POST /auth/refresh
+POST /auth/logout
+POST /auth/logout-all
+GET /auth/sessions
+DELETE /auth/sessions/{sessionId}
+POST /auth/email/verification
+POST /auth/email/verification/confirm
+POST /auth/password/forgot
+POST /auth/password/reset
+GET /auth/me
+
+Onboarding:
+GET /onboarding
+PUT /onboarding/specializations
+PUT /onboarding/technologies
+PUT /onboarding/experience
+PUT /onboarding/interests
+PUT /onboarding/goals
+PUT /onboarding/identity
+POST /onboarding/complete
+
+Profiles:
+GET /profiles/{username}
+GET /profiles/me
+PATCH /profiles/me
+PUT /profiles/me/privacy
+PUT /profiles/me/links
+GET /profiles/{username}/posts
+GET /profiles/{username}/projects
+GET /profiles/{username}/followers
+GET /profiles/{username}/following
+POST /profiles/{userId}/follow
+DELETE /profiles/{userId}/follow
+GET /profiles/me/follow-requests
+POST /profiles/me/follow-requests/{requestId}/accept
+POST /profiles/me/follow-requests/{requestId}/decline
+POST /users/{userId}/block
+DELETE /users/{userId}/block
+POST /users/{userId}/report
+
+Social:
+GET /feed
+GET /posts/{postId}
+POST /posts
+PATCH /posts/{postId}
+DELETE /posts/{postId}
+POST /posts/{postId}/like
+DELETE /posts/{postId}/like
+POST /posts/{postId}/bookmark
+DELETE /posts/{postId}/bookmark
+POST /posts/{postId}/repost
+DELETE /posts/{postId}/repost
+GET /posts/{postId}/comments
+POST /posts/{postId}/comments
+PATCH /comments/{commentId}
+DELETE /comments/{commentId}
+POST /comments/{commentId}/replies
+POST /comments/{commentId}/like
+DELETE /comments/{commentId}/like
+GET /posts/me/bookmarks
+GET /posts/me/reposts
+
+Uploads:
+POST /uploads/images/sign
+POST /uploads/images/complete
+DELETE /uploads/images/{assetId}
+
+Communities:
+GET /communities
+GET /communities/{communityId}
+GET /communities/{communityId}/members
+GET /communities/{communityId}/posts
+POST /communities
+PATCH /communities/{communityId}
+DELETE /communities/{communityId}
+POST /communities/{communityId}/join
+DELETE /communities/{communityId}/membership
+POST /communities/{communityId}/join-requests/{requestId}/approve
+POST /communities/{communityId}/join-requests/{requestId}/decline
+POST /communities/{communityId}/posts
+PATCH /communities/{communityId}/posts/{postId}
+DELETE /communities/{communityId}/posts/{postId}
+POST /communities/{communityId}/members/{userId}/role
+DELETE /communities/{communityId}/members/{userId}
+POST /communities/{communityId}/report
+
+Projects:
+GET /projects
+GET /projects/{projectId}
+GET /projects/{projectId}/activity
+GET /projects/{projectId}/discussions
+GET /projects/{projectId}/members
+POST /projects
+PATCH /projects/{projectId}
+DELETE /projects/{projectId}
+POST /projects/{projectId}/follow
+DELETE /projects/{projectId}/follow
+POST /projects/{projectId}/applications
+GET /projects/{projectId}/applications
+GET /project-applications/me
+GET /project-applications/{applicationId}
+POST /project-applications/{applicationId}/decision
+DELETE /project-applications/{applicationId}
+POST /projects/{projectId}/invitations
+POST /project-invitations/{invitationId}/accept
+POST /project-invitations/{invitationId}/decline
+PATCH /projects/{projectId}/members/{userId}/role
+DELETE /projects/{projectId}/members/{userId}
+POST /projects/{projectId}/leave
+POST /projects/{projectId}/transfer-ownership
+POST /projects/{projectId}/discussions
+POST /projects/{projectId}/discussions/{discussionId}/comments
+POST /projects/{projectId}/updates
+POST /projects/{projectId}/resources
+PATCH /project-resources/{resourceId}
+DELETE /project-resources/{resourceId}
+PATCH /projects/{projectId}/settings
+
+Messaging:
+GET /conversations
+POST /conversations
+GET /conversations/{conversationId}
+GET /conversations/{conversationId}/messages
+POST /conversations/{conversationId}/messages
+PATCH /messages/{messageId}
+DELETE /messages/{messageId}
+POST /messages/{messageId}/read
+POST /conversations/{conversationId}/read
+POST /conversations/{conversationId}/typing
+DELETE /conversations/{conversationId}/typing
+DELETE /conversations/{conversationId}
+POST /conversations/{conversationId}/report
+GET /message-requests
+POST /message-requests/{requestId}/accept
+POST /message-requests/{requestId}/decline
+POST /message-requests/{requestId}/block
+
+Notifications:
+GET /notifications
+GET /notifications/unread-count
+POST /notifications/{notificationId}/read
+POST /notifications/read-all
+DELETE /notifications/{notificationId}
+GET /notification-preferences
+PUT /notification-preferences
+POST /devices/push-tokens
+PATCH /devices/{deviceId}
+DELETE /devices/{deviceId}
+POST /devices/push-token/refresh
+POST /notifications/test-push (only where server policy allows)
+
+Discovery:
+GET /search
+GET /discover/developers
+GET /discover/projects
+GET /discover/communities
+GET /discover/topics
+GET /recommendations
+POST /recommendations/feedback
+POST /recommendations/reset
+
+AI:
+POST /ai/conversations
+GET /ai/conversations
+GET /ai/conversations/{conversationId}
+PATCH /ai/conversations/{conversationId}
+DELETE /ai/conversations/{conversationId}
+GET /ai/conversations/{conversationId}/messages
+POST /ai/chat
+POST /ai/messages/{messageId}/feedback
+POST /ai/messages/{messageId}/regenerate
+GET /ai/usage
+GET /ai/suggestions
+
+Support:
+GET /support
+GET /support/contributions/me
+POST /support/contributions
+GET /support/contributions/{contributionId}
+GET /support/contributions/{contributionId}/status
+GET /support/receipts/{contributionId}
+GET /supporters
+GET /supporters/me
+PUT /supporters/me/preferences
+
+Do not call:
+- /admin/*
+- /internal/*
+- /webhooks/*
+from ordinary Android app code.
+
+20.5 Relationship response requirement
+
+The profile API must include a relationship object for the authenticated viewer, or the server must add a dedicated batch relationship endpoint. Recommended shape:
+
+relationship: {
+  following: boolean,
+  followedBy: boolean,
+  followRequestPending: boolean,
+  privateAccount: boolean,
+  blockedByMe: boolean,
+  blockedByThem: boolean,
+  canMessage: boolean,
+  relationshipUpdatedAt: "..."
+}
+
+This object is viewer-specific and must not be cached as a public profile field. Store it in a local table keyed by (viewerAccountId, profileUserId). If the current OpenAPI contract does not yet define this field, update the OpenAPI schema and server implementation before relying on it. The Android client must not guess relationship state from follower counts.
+
+Likewise project details should return the current viewer's membership/application/invitation state, and community details should return the current viewer's membership/join-request state. These are viewer-specific fields and must be cached separately from public metadata.
+
+============================================================
+21. SERVER AND NETLIFY INTEGRATION REQUIREMENTS
+============================================================
+
+The server is hosted at:
+
+    https://devsphereio.netlify.app
+
+The Next.js 16 server owns all business logic and data operations. Android calls the API origin, not page routes or admin dashboard URLs.
+
+Important deployment considerations:
+- Confirm the Netlify deployment actually exposes /api/v1 routes at the stated host.
+- Configure Netlify redirects/routing so API routes reach Next.js route handlers correctly.
+- Ensure API responses are JSON and do not return an HTML Netlify 404 page to Retrofit.
+- Configure CORS only for browser clients if needed; native Android is not governed by browser CORS, but still requires HTTPS and server authentication.
+- Configure correct cache headers for public catalogue endpoints only.
+- Use no-store/private headers for authenticated/private responses.
+- Serverless function execution limits must be respected.
+- Do not run long-lived background loops inside a Netlify request.
+- Durable notification delivery, scheduled jobs, retries and outbox processing require a durable queue/scheduler or an appropriately supported external worker. Do not assume a serverless function remains alive after returning a response.
+- FCM sending, Lipila webhooks and scheduled campaigns must be implemented server-side and tested in the actual deployment environment.
+- Ensure webhook endpoints are public only as required by provider, but signature-verified and replay-protected.
+- Ensure internal endpoints are not exposed to the Android client and require workload authentication.
+- Configure secrets in Netlify environment variables or an appropriate secret manager, never in source control or APK.
+- Add production health monitoring and error reporting.
+
+Before Android integration is declared complete, verify these production URLs:
+GET https://devsphereio.netlify.app/api/v1/health
+GET https://devsphereio.netlify.app/api/v1/app/config
+GET https://devsphereio.netlify.app/api/v1/app/bootstrap (requires auth if contract says so)
+
+The server team must publish the final OpenAPI file from the same deployed implementation. The app's Retrofit models and tests must match that deployed contract. If API shapes change, update the contract and Android client together.
+
+============================================================
+22. IMAGE, MEDIA AND STORAGE PERFORMANCE
+============================================================
+
+- Use Coil with memory and disk cache.
+- Use thumbnail URLs or server/provider transformations for feed thumbnails.
+- Load full resolution only in image viewer or when needed.
+- Respect data saver.
+- Use lazy image loading in lists.
+- Set explicit aspect ratio or bounded dimensions to avoid layout jumps.
+- Use placeholders with stable dimensions.
+- Avoid loading full-size images into small avatars.
+- Use image downsampling.
+- Support JPEG, PNG and WebP as allowed by server.
+- Handle broken/expired image URLs with fallback avatar/project art.
+- Do not download all images when a screen opens.
+- Do not cache private image URLs indefinitely if access can expire.
+- Clean up temporary upload files after confirmed completion or expiry.
+- Never allow arbitrary remote file downloads as an attachment feature in v1.
+
+============================================================
+23. PERFORMANCE AND BATTERY OPTIMIZATION
+============================================================
+
+23.1 Startup
+- Keep Application.onCreate lightweight.
+- Defer nonessential SDK initialization.
+- Do not synchronously fetch profile/feed before first frame.
+- Avoid main-thread disk/network work.
+- Use splash only for startup transition, not as a network waiting screen.
+
+23.2 Compose
+- Use stable immutable UI models where practical.
+- Use LazyColumn/LazyVerticalGrid appropriately.
+- Provide stable keys.
+- Avoid expensive work inside composable bodies.
+- Use derivedStateOf for scroll-derived state where useful.
+- Avoid creating new lambdas/objects unnecessarily in hot list rows.
+- Do not put large JSON parsing or image transformations on main thread.
+- Keep recomposition scoped.
+- Use Compose compiler metrics when investigating performance.
+
+23.3 Network
+- Batch related requests where API supports it.
+- Avoid one request per feed card.
+- Avoid N+1 profile/relationship lookups.
+- Use server response DTOs containing required card metadata.
+- Coalesce duplicate refresh requests.
+- Cancel requests for screens no longer observed where safe.
+- Use ETags/If-None-Match if server supports them.
+- Use cursor pagination.
+- Back off on failures.
+- Never poll unread counts every few seconds continuously.
+
+23.4 Battery/data
+- Use FCM for event wake-up rather than aggressive polling.
+- Use WorkManager constraints.
+- Defer large image downloads on metered networks if user chooses data saver.
+- Respect OS background limits.
+- Do not keep a permanent foreground service for normal social sync.
+- Avoid continuous location tracking; location is optional profile data only.
+
+23.5 Memory
+- Use image size constraints.
+- Release large image viewer state when closed.
+- Avoid retaining Activity references in singletons.
+- Keep paged lists bounded where appropriate.
+- Handle process recreation.
+- Profile memory on lower-end Android hardware.
+
+============================================================
+24. SECURITY AND PRIVACY
+============================================================
+
+- HTTPS only; reject cleartext production traffic.
+- Do not disable TLS certificate validation.
+- Do not embed server secrets.
+- Do not trust client user IDs, roles, ownership, verification, payment status or permissions.
+- All access control is enforced by server on every request.
+- Keep refresh tokens encrypted.
+- Redact tokens and private data from logs.
+- Do not put private message text in push payloads by default.
+- Use Android Photo Picker rather than broad storage permissions where possible.
+- Request notification permission contextually.
+- Avoid requesting location permission unless a future explicit feature truly requires it.
+- No contacts permission required.
+- No microphone/camera permission for v1 unless the user explicitly starts a supported capture action; image selection should use Photo Picker.
+- Protect exported activities and deep links.
+- Validate deep-link parameters.
+- Use immutable PendingIntents where required.
+- Avoid insecure WebView.
+- Do not allow arbitrary intent execution from notification payloads.
+- Use server-side rate limits and abuse detection.
+- Ensure private profile, group, project and message data are not exposed through caches or logs.
+- Support account data deletion according to server policy.
+- Do not claim end-to-end encryption unless it is actually implemented and audited.
+
+============================================================
+25. ERROR HANDLING AND USER FEEDBACK
+============================================================
+
+Map server error codes to useful UI messages. Preserve the raw request ID for support diagnostics, but do not show technical stack traces.
+
+Common cases:
+- 400: request invalid; correct input.
+- 401: refresh session once; otherwise sign in again.
+- 403: permission denied; refresh access state.
+- 404: resource unavailable or intentionally concealed.
+- 409: duplicate/conflict; refresh authoritative state.
+- 422: validation details shown inline.
+- 429: rate limited; respect Retry-After.
+- 5xx: temporary server issue; preserve cached content and allow retry.
+- Timeout/offline: preserve cached content and queued safe action.
+
+Global error UI:
+- Never replace the whole app with a generic error if cached content exists.
+- Use snackbars for recoverable small errors.
+- Use inline error cards for list refresh failures.
+- Use full-page error only when no content can be shown and the task cannot proceed.
+- Provide Retry.
+- Avoid technical messages like “NullPointerException”.
+- Include request ID in diagnostic details where useful.
+
+============================================================
+26. ACCESSIBILITY AND INTERNATIONALIZATION
+============================================================
+
+- Support screen readers with semantic labels.
+- Provide content descriptions for icon-only actions.
+- Maintain sufficient contrast in both themes.
+- Do not rely only on color to show pending/success/error.
+- Support font scaling.
+- Respect system animation settings.
+- Ensure touch targets meet accessibility guidance.
+- Support right-to-left layout if localization is added.
+- Put all user-facing strings in Android resources.
+- Do not hardcode user-facing English throughout composables.
+- Use locale-aware dates, numbers and currency.
+- Format ZMW support amounts correctly.
+- Avoid clipping long names and translated labels.
+
+============================================================
+27. TESTING REQUIREMENTS
+============================================================
+
+27.1 Unit tests
+- Token refresh concurrency.
+- Repository cache-first behavior.
+- Room mappers.
+- Relationship state mapping.
+- Project membership state mapping.
+- Outbox ordering/deduplication.
+- Retry/backoff rules.
+- Error mapping.
+- Pagination deduplication.
+- Cache invalidation.
+- Theme preference.
+- Notification deep-link parsing.
+
+27.2 Database tests
+- Migrations from every released schema version.
+- Account-scoped relationship cache.
+- Offline post/message persistence.
+- Pending operation persistence across process death.
+- Private cache invalidation on logout/access revocation.
+
+27.3 API tests
+- Register/login/refresh/logout.
+- Email verification.
+- Onboarding.
+- Profile relationship states.
+- Follow/unfollow and duplicate request.
+- Post/comment CRUD.
+- Image signing/completion.
+- Community visibility/membership.
+- Project application/acceptance/decline.
+- Project workspace authorization.
+- Messaging and message requests.
+- Notification token registration.
+- Notification read state.
+- AI conversation and quota errors.
+- Support payment pending/success/failure/reconciliation.
+
+27.4 Compose UI tests
+- Light/dark theme.
+- Transparent status/app bar.
+- Bottom navigation and insets.
+- Keyboard behavior.
+- Feed loading states.
+- Follow button state changes.
+- Pending follow request.
+- Project application state.
+- Message send state.
+- Notification deep links.
+- Empty/error/offline screens.
+- Accessibility semantics.
+
+27.5 Offline tests
+Test with:
+- First launch without network.
+- Previously cached user opens app offline.
+- Feed cached, refresh fails.
+- User creates post offline.
+- User sends message offline.
+- User likes/unlikes repeatedly offline.
+- Network returns while app is foreground.
+- Network returns while app is killed.
+- Duplicate worker execution.
+- Server rejects queued operation.
+- Token expires while offline.
+- Account logs out with pending operations.
+- User switches accounts.
+- Private project membership is revoked.
+
+27.6 Device testing
+
+Test on:
+- Low-memory Android phone.
+- Mid-range Android phone.
+- Current Android version.
+- Older supported Android version.
+- Gesture navigation.
+- Three-button navigation.
+- Punch-hole/notched screen.
+- Light and dark themes.
+- Large font setting.
+- Battery saver.
+- Data saver.
+- Poor network and airplane mode.
+
+============================================================
+28. RELEASE QUALITY AND ACCEPTANCE CRITERIA
+============================================================
+
+The application is not complete merely because it compiles.
+
+Release acceptance:
+1. App launches without waiting for the network.
+2. Cached Home/profile/conversations/notifications render before background refresh.
+3. Server data refreshes and Room updates the UI.
+4. All API calls use https://devsphereio.netlify.app/api/v1.
+5. No direct Firestore/Gemini/Lipila/Cloudinary admin access exists in Android.
+6. Authentication uses server-issued mobile credentials securely.
+7. Account logout cannot reveal previous user's private cache.
+8. Follow/relationship states always reflect the server and update automatically after refresh.
+9. Pending follow requests do not create duplicate requests.
+10. Project workspace access is never granted from local state alone.
+11. Offline-safe actions reconcile without duplicates.
+12. Payment is never marked successful without server verification.
+13. FCM notifications deep-link safely.
+14. In-app notification history remains available even if push delivery fails.
+15. Status bar is transparent/edge-to-edge and theme-correct.
+16. App bar remains consistent and readable over scrolling content.
+17. System navigation insets are correct on gesture and three-button devices.
+18. Keyboard never covers message composer or critical form actions.
+19. Light/dark themes are complete across every component.
+20. No default unstyled Android controls appear.
+21. Scroll performance remains smooth with long feeds.
+22. Images do not cause layout jumps or excessive memory use.
+23. No critical/high security findings remain.
+24. Database migrations are tested.
+25. Release build is minified and signed correctly.
+26. Crash reporting and server request IDs support debugging.
+27. All required API operations are tested against the deployed server.
+28. Push is tested on physical Android devices.
+29. Offline outbox behavior is tested after process death.
+30. No placeholder data or mock success states remain in production.
+
+============================================================
+29. IMPLEMENTATION PHASES
+============================================================
+
+Phase 1 — Foundation
+- Create Kotlin/Compose project.
+- Configure build variants and API base URL.
+- Add design tokens, theme and typography.
+- Configure edge-to-edge system bars.
+- Build transparent non-glass app bars and the single floating glass bottom navigation.
+- Add navigation shell.
+- Add Room, DataStore, Retrofit, OkHttp, WorkManager and dependency injection.
+
+Phase 2 — Authentication
+- Register/login.
+- Secure token storage.
+- Refresh/logout.
+- Email verification.
+- Session restore.
+- Account isolation.
+
+Phase 3 — Onboarding and profile
+- Catalogue screens.
+- Developer specialization and technology selection.
+- Experience/interests/goals.
+- Profile editing.
+- Public profile.
+- Relationship state model.
+
+Phase 4 — Offline engine
+- Cache-first repository pattern.
+- Room entities and migrations.
+- Sync metadata.
+- Outbox.
+- WorkManager.
+- Network state handling.
+- Cache invalidation.
+
+Phase 5 — Social feed
+- Home feed.
+- Post cards.
+- Create post.
+- Image uploads.
+- Likes/bookmarks/reposts.
+- Comments/replies.
+- Search integration.
+
+Phase 6 — Communities
+- Discovery.
+- Community details.
+- Create/edit.
+- Join requests.
+- Membership and roles.
+- Private cache invalidation.
+
+Phase 7 — Projects
+- Project discovery/details.
+- Create/edit project.
+- Contribution applications.
+- Application review.
+- Invitations.
+- Project workspace.
+- Discussions, updates and resources.
+- Membership authorization.
+
+Phase 8 — Messaging
+- Conversation list.
+- Message requests.
+- Conversation UI.
+- Offline send outbox.
+- Read state.
+- Push deep links.
+
+Phase 9 — Notifications
+- FCM setup.
+- Device registration.
+- Notification center.
+- Preferences.
+- Deep links.
+- Token refresh/unregister.
+
+Phase 10 — Gemini assistant
+- Assistant conversations.
+- Markdown/code rendering.
+- Streaming or supported response mode.
+- Usage and feedback.
+- Offline read-only history.
+
+Phase 11 — Support
+- Support screen.
+- Lipila server integration.
+- Pending/success/failure states.
+- Verified receipt.
+- Contribution history.
+
+Phase 12 — Settings and polish
+- Privacy.
+- Appearance.
+- Accessibility.
+- Cache management.
+- Session management.
+- Error/empty/loading states.
+
+Phase 13 — Optimization and QA
+- Baseline Profiles.
+- Compose performance.
+- Image loading.
+- Network request reduction.
+- Offline/process-death testing.
+- Physical-device push testing.
+- Security review.
+
+Phase 14 — Production release
+- Verify deployed API host.
+- Validate final OpenAPI contract.
+- Configure production Firebase client project for FCM only.
+- Verify server environment variables.
+- Build signed release APK/AAB.
+- Test upgrade and Room migrations.
+- Publish release notes and support information.
+
+============================================================
+30. FINAL BUILD INSTRUCTIONS TO THE IMPLEMENTING DEVELOPER
+============================================================
+
+Build the complete DevSphere Mobile application as one coherent product. Do not stop after producing a static UI prototype. Every visible control must either perform its real action or be clearly disabled until its backend capability is available. Do not fabricate successful server responses.
+
+STRICT VISUAL RULE: Liquid Glass is used ONLY for the floating five-item bottom navigation. No other component, screen, app bar, card, sheet, dialog, menu, input, overlay or system bar may use glass styling, frosted surfaces or background blur. Transparent status bars and transparent app-bar backgrounds are allowed as layout treatments, but they must remain non-glass and unblurred.
+
+The app must be visually consistent from the splash screen to the final settings page. Use the same app bar geometry, spacing scale, typography, icons, card language, input styling, sheets, dialogs, buttons, chips and motion system throughout.
+
+The transparent status bar, edge-to-edge content, clean non-glass app bars and the single floating Liquid Glass bottom navigation are core identity requirements. They must work in both light and dark themes and on devices using gesture and three-button navigation.
+
+Offline-first is not simply displaying a cached feed. It means:
+- Local data is the first render source.
+- The user can read previously synchronized content offline.
+- Safe user actions are persisted locally.
+- Background workers synchronize when network returns.
+- Server state wins during reconciliation.
+- Duplicate requests are prevented.
+- Failed actions are visible and recoverable.
+- Private data is isolated by account and authorization.
+- Payment, security and permission-sensitive actions are never falsely confirmed offline.
+
+The app must always use:
+    https://devsphereio.netlify.app/api/v1/
+
+The server is the authority. For example, if a developer already follows another developer, the profile action must automatically show Following from cached relationship state, then refresh from the server. If a request is pending, show Requested. If the relationship changed on another device, update after refresh or a supported notification-triggered sync. Do not show Follow merely because the app has just opened or because a count is non-zero.
+
+Use the final deployed OpenAPI contract as the source of truth for request and response models. If relationship fields, project membership state, pagination, streaming, upload signing or idempotency details are missing from that contract, coordinate a contract update with the server developer before implementing assumptions.
+
+Do not apply 30-day caching to private or user-specific data. Long cache lifetimes are only for stable public catalogues and static resources. All private content and authorization decisions must be refreshed and enforced by the server.
+
+The result should be a polished, fast, reliable Android developer social network that feels premium, remains useful without internet, synchronizes safely with the Next.js server and behaves consistently across the entire application.

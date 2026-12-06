@@ -1,0 +1,743 @@
+DEVELOPER SOCIAL NETWORK COMPLETE SERVER API CONTRACT Version 1.1.0 |
+API prefix: /api/v1 Status: Proposed implementation contract for Android
+<-> Next.js 16 server
+
+PURPOSE AND AUTHORITY This document defines the mobile-facing API
+surface. Android communicates ONLY with the Next.js server. Android must
+not access Firestore, Firebase Admin, Gemini, Lipila, Cloudinary
+secrets, or FCM Admin APIs directly. The server is authoritative for
+identity, authorization, validation, database access, payment state, AI
+usage, notification creation and delivery, moderation, and all state
+transitions.
+
+Reliability cannot be guaranteed by documentation alone. Every endpoint
+below must be implemented, documented in OpenAPI, tested for success and
+failure, permission-checked, monitored, and included in release
+verification. No undocumented mobile-facing endpoints.
+
+GLOBAL HTTP CONTRACT Base URL: https:///api/v1 Content-Type:
+application/json; charset=utf-8 Accept: application/json Authorization:
+Bearer for protected routes. X-Request-Id: optional client-generated
+correlation ID; server validates length/format and returns its own
+requestId. Idempotency-Key: required on payment creation and other
+explicitly marked non-repeatable mutations. All timestamps: ISO-8601 UTC
+strings. All identifiers: opaque server-generated strings. Clients must
+not construct IDs or infer ownership from IDs. All amounts: integer
+minor units or integer ZMW ngwee only if provider/accounting design
+explicitly uses minor units; API must always include currency and
+document unit. Recommended public representation: amountMinor +
+currency, with displayAmount only as convenience. Pagination:
+cursor-based. Responses include nextCursor (null when complete), hasMore
+and limit. Enforce server maximum page sizes. Filtering/sorting:
+allowlisted parameters only. Never accept arbitrary Firestore field
+paths or sort expressions. Unknown JSON properties: reject or strip
+consistently; use strict schemas for privileged and payment routes.
+Optimistic UI: server response is source of truth. Client never assumes
+a mutation succeeded before receiving a successful response. Dates:
+server time is authoritative. Client-provided createdAt, role, status,
+verified flags, payment status, owner IDs and moderation decisions are
+ignored/rejected.
+
+STANDARD SUCCESS ENVELOPE { “success”: true, “data”: { }, “meta”: {
+“requestId”: “req_01J…”, “timestamp”: “2026-12-04T12:00:00.000Z”,
+“pagination”: { “nextCursor”: null, “hasMore”: false, “limit”: 20 } } }
+meta.pagination is omitted when not relevant. data must match each
+endpoint’s response schema.
+
+STANDARD ERROR ENVELOPE { “success”: false, “error”: { “code”:
+“VALIDATION_ERROR”, “message”: “The request could not be processed.”,
+“details”: [ {“field”: “username”, “code”: “INVALID_FORMAT”, “message”:
+“Use 3-30 letters, numbers or underscores.”} ], “retryable”: false },
+“meta”: { “requestId”: “req_01J…”, “timestamp”:
+“2026-12-04T12:00:00.000Z” } } Do not return stack traces, secrets,
+provider credentials, internal hostnames, raw database errors or
+personal data belonging to other users.
+
+STANDARD HTTP STATUS USE 200 successful read/update/action. 201 resource
+created. 202 accepted for asynchronous work, with job/resource status
+URL. 204 successful operation with no response body only where
+explicitly defined. 400 malformed request or invalid state transition.
+401 missing, invalid, expired or revoked authentication. 403
+authenticated but not permitted, or verification requirement not met.
+404 absent resource OR resource intentionally concealed from
+unauthorized user. 409 duplicate, conflict, stale version or idempotency
+conflict. 413 payload too large. 415 unsupported media type. 422
+semantically invalid input. 429 rate limit. 500 unexpected internal
+error. 502 upstream provider failure. 503 temporary service/dependency
+unavailability. 504 upstream timeout. All error responses use the
+standard envelope except infrastructure-level failures where the gateway
+cannot reach the application.
+
+COMMON ERROR CODES VALIDATION_ERROR, AUTH_REQUIRED, AUTH_INVALID,
+AUTH_EXPIRED, AUTH_REVOKED, EMAIL_NOT_VERIFIED, ACCOUNT_DISABLED,
+ACCOUNT_RESTRICTED, PERMISSION_DENIED, RESOURCE_NOT_FOUND,
+RESOURCE_CONFLICT, DUPLICATE_REQUEST, RATE_LIMITED,
+IDEMPOTENCY_CONFLICT, INVALID_STATE_TRANSITION, CONTENT_REJECTED,
+UPLOAD_NOT_ALLOWED, UPLOAD_EXPIRED, PROVIDER_UNAVAILABLE,
+PROVIDER_TIMEOUT, PAYMENT_NOT_CONFIRMED, PAYMENT_ALREADY_PROCESSED,
+AI_QUOTA_EXCEEDED, CURSOR_INVALID, VERSION_CONFLICT, INTERNAL_ERROR.
+
+AUTHORIZATION RULES Public: no token required. Optional: valid token
+enriches response; anonymous access remains limited. User: authenticated
+user acting on own data. Member: authenticated member of the relevant
+community/project/conversation. Project owner/admin: server-verified
+project role. Community moderator/admin: server-verified community role.
+Platform admin: explicit server-side admin role and stronger
+authentication policy. Webhook: provider signature/authentication,
+timestamp/replay protection and idempotency; never ordinary bearer auth.
+Never trust userId, ownerId, role, permissions, verified, isAdmin or
+status supplied by the client. Resolve identity from verified
+credentials and load authorization from the database.
+
+1.  SYSTEM, HEALTH, APP CONFIGURATION AND CATALOGUES GET /health Auth:
+    public. Liveness only. 200 data: { “status”:“ok”,
+    “service”:“developer-social-api”, “version”:“1.1.0” }. Must not
+    expose infrastructure detail.
+
+GET /ready Auth: internal or public with sanitized response. 200 data: {
+“status”:“ready”,
+“checks”:{“database”:“ok”,“auth”:“ok”,“storage”:“ok”,“jobs”:“ok”} }. 503
+when a critical dependency prevents safe service. Never return
+credentials or hostnames.
+
+GET /app/config Auth: public. 200 data: {
+“minimumAppVersion”:“1.0.0”,“latestAppVersion”:“1.0.0”,“maintenanceMode”:false,“supportEmail”:null,“features”:{“messaging”:true,“push”:true,“projects”:true,“aiAssistant”:true},“legalVersion”:“1”
+}.
+
+GET /app/bootstrap Auth: optional. 200 data: {
+“serverTime”:“…”,“catalogueVersion”:“…”,“unreadNotificationCount”:0,“unreadMessageCount”:0,“onboardingRequired”:true,“featureFlags”:{}
+}. Do not leak private account information for anonymous requests.
+
+GET /catalog/specializations GET
+/catalog/technologies?specializationId=&q=&cursor=&limit= GET
+/catalog/interests GET /catalog/experience-levels GET
+/catalog/project-categories GET /catalog/contributor-roles GET
+/catalog/achievement-definitions GET /legal/documents Auth: public. 200
+data is an array of canonical catalogue objects, e.g. {
+“id”:“web-development”,“label”:“Web
+Development”,“active”:true,“sortOrder”:1 }. Technology results include
+canonical ID, label, category, compatible specialization IDs and active
+status. Catalogue responses may be cached for 30 days with explicit
+version/tag invalidation.
+
+2.  AUTHENTICATION AND SESSION LIFECYCLE POST /auth/register Auth:
+    public. Body: {
+    “displayName”:“…”,“username”:“…”,“email”:“…”,“password”:“…” }. 201
+    data: {
+    “userId”:“usr_…”,“email”:“…”,“username”:“…”,“emailVerificationRequired”:true,“verificationSent”:true
+    }. Never return password, password hash or provider tokens. Enforce
+    uniqueness, password policy, abuse controls and email normalization.
+
+POST /auth/login Auth: public. Body: {
+“email”:“…”,“password”:“…”,“device”:{“deviceId”:“…”,“platform”:“android”,“appVersion”:“…”}
+}. 200 data: { “user”:{
+“id”:“usr_…”,“username”:“…”,“displayName”:“…”,“avatarUrl”:null,“emailVerified”:false,“accountStatus”:“active”
+},
+“tokens”:{“accessToken”:“…”,“accessTokenExpiresAt”:“…”,“refreshToken”:“…”,“refreshTokenExpiresAt”:“…”}
+}. Use short-lived access token and rotating refresh token. Return
+tokens only over TLS. Do not log tokens.
+
+POST /auth/refresh Auth: refresh credential. Body: { “refreshToken”:“…”
+}. 200 data: {
+“accessToken”:“…”,“accessTokenExpiresAt”:“…”,“refreshToken”:“…”,“refreshTokenExpiresAt”:“…”
+}. Rotate refresh tokens, detect reuse and revoke token family when
+replay is detected.
+
+POST /auth/logout Auth: user. Body: { “refreshToken”:“…” }. 200 data: {
+“loggedOut”:true }. Revoke current refresh session.
+
+POST /auth/logout-all Auth: user with recent authentication where policy
+requires. 200 data: { “revokedSessions”:3 }.
+
+GET /auth/sessions Auth: user. 200 data: {
+“sessions”:[{“id”:“ses_…”,“deviceName”:“Android
+device”,“platform”:“android”,“lastSeenAt”:“…”,“current”:true}] }.
+
+DELETE /auth/sessions/{sessionId} Auth: user, own session only. 200
+data: { “revoked”:true }.
+
+POST /auth/email/verification Auth: user. 202 data: {
+“sent”:true,“expiresAt”:“…” }. Rate-limit resend and avoid account
+enumeration.
+
+POST /auth/email/verification/confirm Auth: public with one-time
+verification token. Body: { “token”:“…” }. 200 data: {
+“verified”:true,“user”:{ “id”:“usr_…”,“emailVerified”:true } }.
+
+POST /auth/password/forgot Auth: public. Body: { “email”:“…” }. 202
+data: { “accepted”:true,“message”:“If the account exists, reset
+instructions will be sent.” }. Always neutral response to prevent
+account enumeration.
+
+POST /auth/password/reset Auth: public with one-time reset token. Body:
+{ “token”:“…”,“newPassword”:“…” }. 200 data: {
+“passwordUpdated”:true,“sessionsRevoked”:true }.
+
+GET /auth/me Auth: user. 200 data: { “user”:{
+“id”:“usr_…”,“email”:“…”,“emailVerified”:true,“accountStatus”:“active”,“createdAt”:“…”
+} }.
+
+3.  DEVELOPER ONBOARDING GET /onboarding Auth: user. 200 data: {
+    “completed”:false,“currentStep”:“specializations”,“answers”:{},“availableSteps”:[“specializations”,“technologies”,“experience”,“interests”,“goals”,“identity”]
+    }.
+
+PUT /onboarding/specializations Auth: user. Body: {
+“specializationIds”:[“web-development”,“mobile-development”] }. 200
+data: { “specializationIds”:[…],“nextStep”:“technologies” }.
+
+PUT /onboarding/technologies Auth: user. Body: {
+“technologyIds”:[“nextjs”,“typescript”],“customTechnologies”:[“Internal
+tool”] }. 200 data: {
+“technologyIds”:[…],“customTechnologies”:[…],“nextStep”:“experience” }.
+Validate selected technologies against specialization compatibility;
+custom labels are moderated and not treated as canonical catalogue IDs.
+
+PUT /onboarding/experience Auth: user. Body: {
+“experienceLevel”:“intermediate” }. 200 data: {
+“experienceLevel”:“intermediate”,“nextStep”:“interests” }.
+
+PUT /onboarding/interests Auth: user. Body: {
+“interestIds”:[“open-source”,“generative-ai”] }. 200 data: {
+“interestIds”:[…],“nextStep”:“goals” }.
+
+PUT /onboarding/goals Auth: user. Body: {
+“goalIds”:[“showcase-projects”,“join-projects”] }. 200 data: {
+“goalIds”:[…],“nextStep”:“identity” }.
+
+PUT /onboarding/identity Auth: user. Body: {
+“bio”:“…”,“countryCode”:“ZM”,“city”:“Kitwe”,“githubUrl”:“…”,“portfolioUrl”:“…”
+}. 200 data: { “profileCompletion”:80,“nextStep”:“complete” }. Location
+and external links are optional.
+
+POST /onboarding/complete Auth: user. 200 data: {
+“completed”:true,“completedAt”:“…”,“recommendationsReady”:false }.
+Idempotent. Users may edit answers later through profile endpoints.
+
+4.  DEVELOPER PROFILES, FOLLOWING AND PRIVACY GET /profiles/{username}
+    Auth: public or optional. 200 data: {
+    “id”:“usr_…”,“username”:“…”,“displayName”:“…”,“avatarUrl”:null,“coverUrl”:null,“bio”:“…”,“location”:null,“specializations”:[],“technologies”:[],“experienceLevel”:“intermediate”,“links”:{},“counts”:{“followers”:0,“following”:0,“projects”:0},“viewerRelationship”:{“following”:false,“blocked”:false},“privacy”:{}
+    }. Only return fields permitted by profile privacy.
+
+GET /profiles/me Auth: user. 200 data: full own profile including
+private settings.
+
+PATCH /profiles/me Auth: user. Body supports allowlisted profile fields
+only. 200 data: updated profile object.
+
+PUT /profiles/me/privacy Auth: user. Body: {
+“privateAccount”:false,“showOnlineStatus”:true,“showProjects”:true,“showMemberships”:true,“allowMessageRequests”:“everyone”
+}. 200 data: updated privacy settings.
+
+PUT /profiles/me/links Auth: user. Body: {
+“githubUrl”:“…”,“linkedinUrl”:“…”,“portfolioUrl”:“…”,“otherLinks”:[] }.
+200 data: { “links”:{} }.
+
+GET /profiles/{username}/posts?cursor=&limit= GET
+/profiles/{username}/projects?type=created|contributing&cursor=&limit=
+GET /profiles/{username}/followers?cursor=&limit= GET
+/profiles/{username}/following?cursor=&limit= Auth: public or optional;
+privacy and block rules apply. 200 data: { “items”:[] } plus pagination.
+
+POST /profiles/{userId}/follow Auth: user. 200 data: {
+“following”:true,“relationshipStatus”:“following” } or pending for
+private profile.
+
+DELETE /profiles/{userId}/follow Auth: user. 200 data: {
+“following”:false }.
+
+GET /profiles/me/follow-requests?cursor=&limit= POST
+/profiles/me/follow-requests/{requestId}/accept POST
+/profiles/me/follow-requests/{requestId}/decline Auth: user, target
+account only. 200 data: { “status”:“accepted” } or { “status”:“declined”
+}.
+
+POST /users/{userId}/block DELETE /users/{userId}/block POST
+/users/{userId}/report Auth: user. 200/201 data: { “blocked”:true } or {
+“reportId”:“rpt_…”,“status”:“received” }. Blocks must be enforced across
+profiles, search, feed, messaging, communities and projects.
+
+5.  SOCIAL POSTS, FEED, COMMENTS AND REACTIONS GET
+    /feed?type=personalized|following|latest&cursor=&limit= Auth: user
+    for personalized/following; latest may allow public. 200 data: {
+    “items”:[post objects],“feedMode”:“personalized”,“nextCursor”:null
+    }. Never include content viewer cannot access. Personalized ranking
+    must not read private messages.
+
+GET /posts/{postId} Auth: public or optional. 200 data: post object with
+visible author, text, images, hashtags, counts and viewer
+reaction/bookmark state.
+
+POST /posts Auth: user. Body: {
+“text”:“…”,“imageAssetIds”:[“ast_…”],“visibility”:“public”,“mentions”:[“usr_…”]
+}. 201 data: created post object. Only text and approved image media; no
+video/audio/arbitrary file uploads.
+
+PATCH /posts/{postId} DELETE /posts/{postId} Auth: author or authorized
+moderator. 200 data: updated/deleted status.
+
+POST /posts/{postId}/like DELETE /posts/{postId}/like POST
+/posts/{postId}/bookmark DELETE /posts/{postId}/bookmark POST
+/posts/{postId}/repost DELETE /posts/{postId}/repost Auth: user. 200
+data: { “liked”:true,“likeCount”:11 } or corresponding state. Use
+idempotent semantics and transaction-safe counters.
+
+GET /posts/{postId}/comments?cursor=&limit= POST
+/posts/{postId}/comments PATCH /comments/{commentId} DELETE
+/comments/{commentId} POST /comments/{commentId}/replies POST
+/comments/{commentId}/like DELETE /comments/{commentId}/like Auth: reads
+public/authorized; mutations user and owner/moderator rules. Create
+body: { “text”:“…”,“mentions”:[] }. 201 data: comment/reply object.
+Every new comment/reply event may create in-app notification and push if
+recipient preferences permit.
+
+GET /posts/me/bookmarks?cursor=&limit= GET
+/posts/me/reposts?cursor=&limit= Auth: user. 200 data: { “items”:[] }.
+
+6.  IMAGE UPLOADS (CLOUDINARY) POST /uploads/images/sign Auth: user.
+    Body: {
+    “purpose”:“avatar|cover|post|project|community”,“contentType”:“image/jpeg”,“sizeBytes”:12345,“checksum”:“optional”
+    }. 201 data: {
+    “assetId”:“ast_…”,“uploadUrl”:“https://…”,“uploadFields”:{},“publicDeliveryUrl”:“…”,“expiresAt”:“…”,“maxBytes”:10485760
+    }. The server signs uploads and stores a pending asset. Android
+    uploads directly to the signed Cloudinary URL, not using server
+    secrets.
+
+POST /uploads/images/complete Auth: user. Body: {
+“assetId”:“ast_…”,“providerAssetId”:“…”,“secureUrl”:“…” }. 200 data: {
+“assetId”:“ast_…”,“status”:“ready”,“url”:“…” }. Server verifies asset
+ownership, signature/provider metadata, allowed format, size and
+moderation status. Never trust arbitrary client URL.
+
+DELETE /uploads/images/{assetId} Auth: asset owner and ensure asset is
+not currently referenced, or perform safe detach/cleanup. 200 data: {
+“deleted”:true }.
+
+7.  COMMUNITIES GET
+    /communities?query=&category=&visibility=public&cursor=&limit= GET
+    /communities/{communityId} GET
+    /communities/{communityId}/members?cursor=&limit= GET
+    /communities/{communityId}/posts?cursor=&limit= Auth:
+    public/optional; private and hidden communities concealed from
+    unauthorized users. 200 data: community/member/post objects with
+    viewer permissions.
+
+POST /communities Auth: user. Body: {
+“name”:“…”,“slug”:“…”,“description”:“…”,“categoryId”:“…”,“visibility”:“public|private|hidden”,“rules”:[],“imageAssetId”:null
+}. 201 data: community object; creator becomes owner.
+
+PATCH /communities/{communityId} DELETE /communities/{communityId} Auth:
+owner/admin only; destructive deletion requires confirmation and
+retention policy. 200 data: { “updated”:true } / { “deleted”:true }.
+
+POST /communities/{communityId}/join DELETE
+/communities/{communityId}/membership POST
+/communities/{communityId}/join-requests/{requestId}/approve POST
+/communities/{communityId}/join-requests/{requestId}/decline Auth:
+user/member/moderator/owner according to action. 200 data: {
+“membershipStatus”:“member|pending|left” }.
+
+POST /communities/{communityId}/posts PATCH
+/communities/{communityId}/posts/{postId} DELETE
+/communities/{communityId}/posts/{postId} Auth: member to publish;
+author or moderator to edit/remove. Body text and approved image asset
+IDs only.
+
+POST /communities/{communityId}/members/{userId}/role DELETE
+/communities/{communityId}/members/{userId} POST
+/communities/{communityId}/report Auth: community owner/moderator for
+management; user for report. 200 data includes updated
+role/removal/report receipt.
+
+8.  PROJECT SHOWCASES AND COLLABORATION GET
+    /projects?query=&category=&technology=&openToContributors=&status=&cursor=&limit=
+    GET /projects/{projectId} GET
+    /projects/{projectId}/activity?cursor=&limit= GET
+    /projects/{projectId}/discussions?cursor=&limit= GET
+    /projects/{projectId}/members?cursor=&limit= Auth: public/optional;
+    private projects only for authorized members/invitees. Do not leak
+    private projects through search, counts, recommendations or caches.
+
+POST /projects Auth: user. Body: {
+“title”:“…”,“summary”:“…”,“description”:“…”,“categoryId”:“…”,“technologyIds”:[],“customTechnologies”:[],“logoAssetId”:null,“coverAssetId”:null,“repositoryUrl”:null,“demoUrl”:null,“documentationUrl”:null,“visibility”:“public|private”,“status”:“in-development|completed|paused”,“collaborationEnabled”:true,“requiredRoles”:[{“roleId”:“frontend”,“slots”:2,“requiredSkills”:[“react”]}],“maxContributors”:10
+}. 201 data: project object and creator membership.
+
+PATCH /projects/{projectId} DELETE /projects/{projectId} Auth:
+owner/admin only. 200 data: project/deletion state.
+
+POST /projects/{projectId}/follow DELETE /projects/{projectId}/follow
+Auth: user. 200 data: { “following”:true }.
+
+POST /projects/{projectId}/applications Auth: user. Body: {
+“roleId”:“frontend”,“introduction”:“…”,“contributionPlan”:“…”,“skillIds”:[],“relevantProjectIds”:[],“portfolioUrl”:null,“availability”:“part-time”,“message”:null
+}. 201 data: {
+“applicationId”:“app_…”,“status”:“pending”,“submittedAt”:“…” }. Prevent
+duplicate pending application. Validate collaboration open, capacity and
+applicant eligibility.
+
+GET /projects/me/applications?status=&cursor=&limit= GET
+/projects/{projectId}/applications?status=&cursor=&limit= GET
+/project-applications/{applicationId} POST
+/project-applications/{applicationId}/withdraw POST
+/project-applications/{applicationId}/accept POST
+/project-applications/{applicationId}/decline Auth: applicant sees own;
+project owner/admin sees applications for own project; accept/decline
+only owner/admin. Accept body: { “role”:“contributor”,“message”:“…” }.
+200 data: {
+“applicationId”:“…”,“status”:“accepted”,“membershipId”:“mem_…”,“workspaceAccessGranted”:true
+}. Decline body optional message. Every decision audited and notified.
+
+POST /projects/{projectId}/invitations GET /projects/me/invitations POST
+/project-invitations/{invitationId}/accept POST
+/project-invitations/{invitationId}/decline Auth: owner/admin sends;
+invited user responds. 200/201 data: invitation and membership state.
+
+PATCH /projects/{projectId}/members/{userId}/role DELETE
+/projects/{projectId}/members/{userId} POST /projects/{projectId}/leave
+POST /projects/{projectId}/transfer-ownership Auth: owner/admin with
+exact role constraints. Ownership transfer requires explicit
+confirmation and re-authentication.
+
+POST /projects/{projectId}/discussions POST
+/projects/{projectId}/discussions/{discussionId}/comments PATCH
+/project-discussions/{discussionId} DELETE
+/project-discussions/{discussionId} POST /projects/{projectId}/updates
+Auth: accepted project members; owner/admin can moderate. Body: {
+“text”:“…”,“imageAssetIds”:[],“type”:“progress|announcement|question|decision”
+}. 201 data: discussion/update object. All accepted contributors may
+publish updates and discussions under project rules.
+
+POST /projects/{projectId}/resources PATCH
+/project-resources/{resourceId} DELETE /project-resources/{resourceId}
+Auth: project member can add allowed resources; owner/admin controls
+removal/critical settings. Resources are external links or metadata, not
+a code-hosting service.
+
+PATCH /projects/{projectId}/settings Auth: owner/admin. Controls
+visibility, collaboration, capacity, allowed roles and application
+state.
+
+9.  DIRECT MESSAGING GET /conversations?cursor=&limit= POST
+    /conversations Auth: user. Body: {
+    “recipientUserId”:“usr_…”,“initialMessage”:“optional” }. 201 data: {
+    “conversationId”:“cnv_…”,“status”:“active|request-pending”,“createdAt”:“…”
+    }. Respect blocks, privacy and message request settings.
+
+GET /conversations/{conversationId} GET
+/conversations/{conversationId}/messages?before=&cursor=&limit= POST
+/conversations/{conversationId}/messages Auth: conversation participant.
+Message body: { “text”:“…”,“imageAssetIds”:[],“clientMessageId”:“uuid”
+}. 201 data: {
+“messageId”:“msg_…”,“conversationId”:“cnv_…”,“senderId”:“usr_…”,“text”:“…”,“attachments”:[],“createdAt”:“…”,“deliveryStatus”:“accepted”
+}. Use clientMessageId for duplicate prevention. Enforce content limits
+and attachment policy.
+
+PATCH /messages/{messageId} DELETE /messages/{messageId} POST
+/messages/{messageId}/read POST /conversations/{conversationId}/read
+POST /conversations/{conversationId}/typing DELETE
+/conversations/{conversationId} POST
+/conversations/{conversationId}/report Auth: participant; edits/deletes
+limited by policy and time window. Typing endpoint is ephemeral,
+aggressively rate-limited and never stored as a durable message. Read
+receipts are participant-scoped. Deleting a conversation for one user
+must not erase another participant’s records.
+
+GET /message-requests?cursor=&limit= POST
+/message-requests/{requestId}/accept POST
+/message-requests/{requestId}/decline POST
+/message-requests/{requestId}/block Auth: recipient. 200 data: {
+“status”:“accepted|declined|blocked” }.
+
+10. NOTIFICATIONS — IN-APP HISTORY, PREFERENCES, PUSH AND DEVICE TOKENS
+    Push notification delivery is REQUIRED. In-app notification history
+    alone is insufficient. The server must create a durable notification
+    record and dispatch FCM push for eligible events. Push delivery is
+    best-effort transport; the in-app notification record is the durable
+    source of truth. Android must refresh notification history after
+    opening a push or returning to foreground.
+
+GET /notifications?cursor=&limit=&unreadOnly= Auth: user. 200 data: {
+“items”:[{“id”:“ntf_…”,“type”:“message_received”,“title”:“New
+message”,“body”:“A developer sent you a
+message.”,“actor”:{“id”:“usr_…”,“username”:“…”,“avatarUrl”:null},“target”:{“type”:“conversation”,“id”:“cnv_…”},“readAt”:null,“createdAt”:“…”}],“unreadCount”:4
+}. Do not expose message body in push payload by default; respect
+preview privacy settings.
+
+GET /notifications/unread-count Auth: user. 200 data: { “unreadCount”:4
+}.
+
+POST /notifications/{notificationId}/read POST /notifications/read-all
+DELETE /notifications/{notificationId} Auth: owner only. 200 data: {
+“read”:true } / { “updatedCount”:4 } / { “deleted”:true }.
+
+GET /notification-preferences PUT /notification-preferences Auth: user.
+GET 200 data and PUT body: { “pushEnabled”:true, “inAppEnabled”:true,
+“emailEnabled”:false, “categories”:{ “newFollower”:true,
+“followRequest”:true, “postLike”:true, “postComment”:true,
+“mention”:true, “message”:true, “messageRequest”:true,
+“communityActivity”:true, “communityInvitation”:true,
+“projectApplication”:true, “projectApplicationDecision”:true,
+“projectInvitation”:true, “projectUpdate”:true,
+“projectDiscussion”:true, “systemAnnouncements”:true,
+“supportPayment”:true, “securityAlerts”:true },
+“quietHours”:{“enabled”:false,“start”:“22:00”,“end”:“07:00”,“timezone”:“Africa/Lusaka”},
+“messagePreview”:“hide” } 200 data: normalized preferences. Security
+alerts and payment receipts may have mandatory transactional delivery
+rules; user preference cannot disable legally or security-critical
+notices where required.
+
+POST /devices/push-tokens Auth: user. Body: {
+“deviceId”:“stable-installation-id”,“platform”:“android”,“provider”:“fcm”,“token”:“FCM_REGISTRATION_TOKEN”,“appVersion”:“1.0.0”,“locale”:“en”,“timezone”:“Africa/Lusaka”
+}. 201 data: { “deviceId”:“…”,“registered”:true,“lastSeenAt”:“…” }.
+Server stores token securely, binds it to authenticated user, upserts
+token, detects token moved between accounts and deactivates stale
+ownership. Never log raw token.
+
+PATCH /devices/{deviceId} Auth: owner. Body: {
+“token”:“new-token”,“appVersion”:“…”,“active”:true }. 200 data: {
+“updated”:true }.
+
+DELETE /devices/{deviceId} Auth: owner. 200 data: { “unregistered”:true
+}. On logout, unregister or detach the device session according to
+multi-account policy. Handle token refresh and reinstall.
+
+POST /devices/push-token/refresh Auth: user. Body: {
+“deviceId”:“…”,“token”:“…” }. 200 data: { “updated”:true }.
+
+POST /notifications/test-push Auth: development/staging only or platform
+admin with explicit permission; disabled in production for ordinary
+users. 202 data: { “queued”:true,“deliveryId”:“dlv_…” }.
+
+REQUIRED PUSH EVENT MATRIX 1. New direct message -> recipient. 2. New
+message request -> recipient. 3. Follow -> followed developer. 4. Follow
+request -> private account owner. 5. Follow request accepted ->
+requester. 6. Post like -> post author, subject to anti-spam
+aggregation. 7. New post comment/reply -> post/comment author. 8.
+Mention in post/comment/project discussion -> mentioned developer. 9.
+Community invitation -> invitee. 10. Community join request -> community
+moderators/owner. 11. Community join request approved/declined ->
+requester. 12. Relevant community post/activity -> opted-in members
+only, with throttling/digest to avoid spam. 13. Project contribution
+application -> project owner/admins. 14. Application accepted/declined
+-> applicant. 15. Project invitation -> invitee. 16. Project
+update/discussion mention or opted-in project activity -> relevant
+members. 17. Project member role change/removal/ownership transfer ->
+affected member. 18. Support payment success/failure/cancelled/refund ->
+contributor. 19. Security events (new login/session revoked/password
+changed/email changed) -> account owner. 20. System announcements ->
+eligible opted-in users or topics, with admin authorization and campaign
+limits. 21. Moderation report outcome/account restriction -> affected
+user where policy permits. 22. Achievement earned -> user. 23.
+Background job failure -> admin/operations channel, never ordinary users
+unless user impact needs notice.
+
+PUSH DELIVERY REQUIREMENTS - Create in-app notification record before
+dispatch. - Use a transactional outbox pattern: write business
+mutation + notification/outbox event atomically where possible; worker
+sends push asynchronously. - Push payload must include notificationId,
+type, targetType, targetId, deepLink, schemaVersion and minimal safe
+display text. Do not include secrets, private project data or full
+message content by default. - FCM multicast per user active device
+tokens; handle per-token success/failure. - Remove/unregister tokens
+only for definitive invalid/unregistered responses; retry transient
+failures with exponential backoff and jitter. - Use collapse
+keys/grouping for repetitive likes/comments and replaceable unread
+counts. - Deduplicate events using stable eventId and notification
+idempotency key. - Respect category preferences, quiet hours, blocked
+relationships, membership/privacy checks and user notification
+settings. - Push cannot be guaranteed to arrive: Android notification
+permission, OS power management, connectivity and FCM availability are
+external. The app must always recover by syncing GET /notifications and
+unread counts. - Android must request POST_NOTIFICATIONS permission on
+supported OS versions, create notification channels, handle
+foreground/background/terminated delivery, token refresh, tap/deep
+links, duplicate tap prevention, and account switching. - Do not treat
+FCM delivery acknowledgement as proof that the user read a
+notification. - For multi-device accounts, deliver to all active
+registered devices unless user has selected device-specific settings.
+
+11. SEARCH AND DISCOVERY GET
+    /search?q=&type=developers|posts|projects|communities|technologies&cursor=&limit=
+    Auth: public/optional; private resources filtered before response.
+    200 data: { “results”:[],“query”:“…”,“nextCursor”:null }. GET
+    /discover/developers?cursor=&limit= GET
+    /discover/projects?cursor=&limit= GET
+    /discover/communities?cursor=&limit= GET
+    /discover/topics?cursor=&limit= Auth: user where personalized. GET
+    /recommendations?type=feed|developers|projects|communities&cursor=&limit=
+    POST /recommendations/feedback Auth: user. Feedback body: {
+    “itemType”:“project”,“itemId”:“…”,“action”:“not_interested|show_more|hide_topic”,“topicId”:null
+    }. 200 data: { “recorded”:true }. Provide chronological feed and
+    reset personalization controls.
+
+POST /recommendations/reset Auth: user. 200 data: { “reset”:true }.
+Recommendation system must not use private messages, private
+groups/projects inaccessible to the user or sensitive personal
+inferences.
+
+12. GEMINI DEV ASSISTANT POST /ai/conversations GET
+    /ai/conversations?cursor=&limit= GET
+    /ai/conversations/{conversationId} PATCH
+    /ai/conversations/{conversationId} DELETE
+    /ai/conversations/{conversationId} GET
+    /ai/conversations/{conversationId}/messages?cursor=&limit= POST
+    /ai/chat Auth: user, AI usage quota. Chat body: {
+    “conversationId”:“optional”,“message”:“…”,“responseMode”:“stream|json”,“context”:{“projectId”:null,“selectedCode”:null}
+    }. JSON 200 data: {
+    “conversationId”:“…”,“message”:{“id”:“…”,“role”:“assistant”,“content”:“…”,“createdAt”:“…”},“usage”:{“inputTokens”:0,“outputTokens”:0,“remaining”:0}
+    }. Streaming uses SSE with documented event types: message.start,
+    message.delta, message.completed, usage, error. Authenticate before
+    stream; support cancellation and bounded duration. POST
+    /ai/messages/{messageId}/feedback POST
+    /ai/messages/{messageId}/regenerate GET /ai/usage GET
+    /ai/suggestions Auth: user. Never expose Gemini API key. Enforce
+    request size, timeouts, per-user quotas, cost limits, moderation and
+    audit. AI cannot publish posts, send DMs, accept applications,
+    change roles or make payments without explicit user confirmation and
+    a separate authorized API call.
+
+13. SUPPORT THE APP / LIPILA PAYMENTS GET /support GET
+    /support/contributions/me?cursor=&limit= POST /support/contributions
+    Auth: public read; user for contribution. POST body: {
+    “amountMinor”:1000,“currency”:“ZMW”,“anonymous”:false,“displaySupporterBadge”:false,“returnContext”:“android”
+    }. Require Idempotency-Key. 201/202 data: {
+    “contributionId”:“sup_…”,“status”:“pending”,“amountMinor”:1000,“currency”:“ZMW”,“paymentInstructions”:{},“expiresAt”:“…”
+    }. Server determines provider amount and creates pending record. Do
+    not claim success from client return.
+
+GET /support/contributions/{contributionId} GET
+/support/contributions/{contributionId}/status GET
+/support/receipts/{contributionId} Auth: owner only. 200 data: status,
+amount, currency, provider reference safe for display, timestamps and
+receipt URL when confirmed.
+
+GET /supporters GET /supporters/me PUT /supporters/me/preferences Auth:
+public list only when supporter opted in; own details protected. POST
+/webhooks/lipila Auth: provider signature verification, replay
+protection and idempotency; not bearer auth. Webhook response 200 {
+“received”:true } only after safely recording/queuing event. Verify
+final status with provider when supported. Never trust browser redirect
+or Android callback as proof. Payment states: pending, processing,
+successful, failed, cancelled, refunded. Reconcile stale pending
+records. Refund endpoint, if supported, must be admin-only and
+provider-confirmed: POST /admin/support/contributions/{id}/refund No
+payment secrets in logs or client responses.
+
+14. ADMIN AND MODERATION All admin routes require server-side
+    platform-admin role, least privilege, audit log, and stronger
+    authentication for sensitive actions.
+
+GET /admin/dashboard GET /admin/users?query=&status=&cursor=&limit= GET
+/admin/users/{userId} PATCH /admin/users/{userId}/status POST
+/admin/users/{userId}/suspend POST /admin/users/{userId}/unsuspend GET
+/admin/reports?status=&type=&cursor=&limit= GET
+/admin/reports/{reportId} POST /admin/reports/{reportId}/resolve POST
+/admin/reports/{reportId}/dismiss GET
+/admin/content?type=&status=&cursor=&limit= POST
+/admin/content/{contentId}/remove POST
+/admin/content/{contentId}/restore GET /admin/projects GET
+/admin/communities GET /admin/notifications/campaigns POST
+/admin/notifications/campaigns GET
+/admin/notifications/campaigns/{campaignId} POST
+/admin/notifications/campaigns/{campaignId}/send POST
+/admin/notifications/campaigns/{campaignId}/cancel GET
+/admin/notifications/deliveries?campaignId=&status=&cursor=&limit= GET
+/admin/payments GET /admin/payments/{paymentId} GET
+/admin/finance/summary GET /admin/ai/usage GET
+/admin/jobs?status=&cursor=&limit= POST /admin/jobs/{jobId}/retry GET
+/admin/audit-logs?actor=&action=&cursor=&limit= GET /admin/settings
+PATCH /admin/settings GET /admin/catalogues/{catalogue} POST
+/admin/catalogues/{catalogue} PATCH
+/admin/catalogues/{catalogue}/{itemId} DELETE
+/admin/catalogues/{catalogue}/{itemId} All list endpoints return {
+“items”:[] } with pagination. Mutations return changed resource/state
+and audit ID. Notification campaigns require audience authorization,
+preview, rate cap, deduplication, scheduled/approved state and delivery
+reporting. Do not allow arbitrary client topic names or broad broadcast
+to ordinary admins without explicit permission.
+
+15. NOTIFICATION ADMIN / OPERATIONS API GET
+    /admin/notifications/queue?status=&cursor=&limit= GET
+    /admin/notifications/{notificationId}/deliveries POST
+    /admin/notifications/{notificationId}/retry GET
+    /admin/devices?userId=&platform=&active= POST
+    /admin/devices/{deviceId}/deactivate GET /admin/push/health GET
+    /admin/push/metrics These expose operational metadata only; never
+    return raw FCM tokens to dashboard clients.
+
+16. BACKGROUND JOBS AND INTERNAL OPERATIONS Internal worker endpoints
+    are not mobile APIs and must be protected by workload identity or
+    signed internal credentials, network policy and replay protection:
+    POST /internal/jobs/dispatch POST /internal/jobs/retry POST
+    /internal/outbox/process POST /internal/payments/reconcile POST
+    /internal/search/reindex POST /internal/notifications/digest GET
+    /internal/metrics Prefer queue-native workers over publicly callable
+    HTTP jobs. Never expose these routes to Android.
+
+17. API ROUTE SUMMARY / COVERAGE CHECKLIST System: health, readiness,
+    app config/bootstrap, catalogues, legal. Auth: register, login,
+    refresh, logout, logout all, sessions, verification, forgot/reset,
+    me. Onboarding: get state, specializations, technologies,
+    experience, interests, goals, identity, complete. Profiles: public,
+    self, update, privacy, links, posts, projects, followers/following,
+    follow/unfollow, follow requests, block/unblock/report. Social: feed
+    modes, post CRUD, like/unlike, bookmark/unbookmark, repost/unrepost,
+    comments, replies, comment likes, own bookmarks/reposts. Uploads:
+    sign, complete, delete. Communities: discover/detail/members/posts,
+    create/update/delete, join/leave, requests, role management, member
+    removal, reports. Projects:
+    discover/detail/activity/discussions/members, create/update/delete,
+    follow, applications, application review/withdraw, invitations,
+    roles, leave, ownership transfer, discussions/comments, updates,
+    resources, settings. Messaging: conversations, create, detail,
+    messages, send/edit/delete, read receipts, typing, delete/hide,
+    report, message requests and decisions. Notifications: list, unread
+    count, mark read, read all, delete, preferences, device token
+    register/update/refresh/unregister, test push, campaigns and
+    delivery status. Search: global search, discover
+    developers/projects/communities/topics, recommendations and
+    feedback/reset. AI: conversations, messages, chat streaming,
+    feedback, regenerate, usage, suggestions. Payments: support config,
+    create, list own, detail, status, receipt, supporter preferences,
+    webhook, admin refunds and reconciliation. Admin: dashboard, users,
+    moderation, reports, content, projects, communities, push campaigns,
+    payments, finance, AI usage, jobs, audit, settings, catalogues.
+    Internal: outbox, jobs, payment reconciliation, search reindex,
+    digest and metrics.
+
+18. REQUIRED TESTS FOR EVERY ENDPOINT For each route test:
+
+-   Correct method/path and authentication.
+-   Valid request and exact success schema.
+-   Missing/invalid/expired/revoked token.
+-   Wrong user, wrong role, blocked relationship and private resource.
+-   Missing required fields, wrong types, oversized values, unknown
+    fields.
+-   Not found, duplicate and invalid state transition.
+-   Rate limiting and retry semantics.
+-   Database/provider failure and timeout behavior.
+-   Idempotency for retryable mutations.
+-   No private data leakage, no secret leakage.
+-   Cache behavior and invalidation if cached.
+-   Notification/outbox side effects where applicable. No route is
+    release-ready until tests pass and OpenAPI response schema matches
+    actual output.
+
+19. OPENAPI AND VERSIONING RULE Create openapi.yaml as the
+    machine-readable source of truth. Define all paths, methods,
+    path/query parameters, request bodies, response schemas for every
+    status, security scheme, tags, examples and deprecation rules.
+    Generate or validate Android models/client from this contract. Run
+    contract-diff checks in CI. Breaking changes require a new API
+    version or a documented migration window. Keep the TXT and OpenAPI
+    synchronized.
+
+20. IMPORTANT PRODUCT BOUNDARIES No jobs board, recruitment, freelance
+    marketplace, live streaming, video publishing, or project code
+    hosting in this MVP. Project showcases are not a marketplace.
+    Contributions are voluntary and do not imply employment or
+    compensation. A project membership does not automatically transfer
+    intellectual property. Gemini does not act without user
+    confirmation. Support payments do not buy influence, ranking,
+    privileges or project access.
+
+END OF API CONTRACT

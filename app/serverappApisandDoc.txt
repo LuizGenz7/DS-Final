@@ -1,0 +1,953 @@
+================================================================================
+DEVSPHERE SERVER <-> ANDROID APP COMPLETE API & INTEGRATION SPECIFICATION
+================================================================================
+Target Server:   Next.js API (https://devsphereio.netlify.app/api/v1/)
+Firebase Project: devsphere-7d5c7 (Project Number: 355802557492)
+Firestore DB:    Default Firestore database `(default)` via Firebase Admin SDK
+Android Package: com.aistudio.devsphere.kxmpzq
+Android App ID:  1:355802557492:android:5bdb2c346752134e41ee61
+Client Auth:     Firebase Authentication Android SDK (Email & Password)
+Server Auth:     Firebase Admin SDK (`admin.auth().verifyIdToken(idToken, true)`)
+Media Host:      Cloudinary (Direct Signed Upload)
+Payments:        Lipila (Voluntary Support in ZMW / ngwee)
+Push Service:    Firebase Cloud Messaging (FCM)
+
+IMPORTANT ARCHITECTURE RULE:
+The DevSphere Android app NEVER reads or writes Firestore directly via the client
+Firestore SDK. ALL persistence, feed assembly, permissions, rate limiting, search,
+AI generation, Cloudinary upload signing, Lipila payments, and push fanout run
+through the Next.js server at `https://devsphereio.netlify.app/api/v1/`.
+
+================================================================================
+1. SERVER INFRASTRUCTURE, AUTHENTICATION & TRANSPORT CONTRACT
+================================================================================
+
+1.1 Base URL & Request Headers Sent by Android (NetworkConfig.kt & AuthInterceptor.kt)
+Every API request goes to:
+  https://devsphereio.netlify.app/api/v1/<endpoint>
+
+Headers sent by Android on EVERY request:
+  Accept: application/json
+  Content-Type: application/json (for requests with JSON body)
+  X-Client-Platform: android
+  X-App-Version: 1.0.0
+  X-Request-Id: and_<UUID>
+  Idempotency-Key: <UUID>               (sent on POST posts and POST support/contributions)
+  Authorization: Bearer <FIREBASE_ID_TOKEN>
+    - Obtained on a worker thread via `FirebaseUser.getIdToken(false)`.
+    - Omitted ONLY on public GET routes when browsing in Guest Mode (see 1.3).
+
+1.2 Firebase ID-Token Verification on Next.js Server (Firebase Admin SDK)
+For every authenticated endpoint (including POST auth/register and POST auth/login):
+1. Extract Bearer token from `Authorization: Bearer <token>`.
+2. Verify using Firebase Admin SDK:
+     `const decoded = await admin.auth().verifyIdToken(idToken, true);`
+   - Passing `checkRevoked = true` ensures revoked refresh tokens or disabled
+     accounts are detected immediately.
+3. Identity mapping:
+   - `decoded.uid` is the permanent `accountId` / `userId` (`accounts/{uid}`, `profiles/{uid}`).
+   - NEVER key accounts by email address as primary ID.
+4. Verification & Error Codes expected by Android (`AuthInterceptor.kt` & `AuthRepository.kt`):
+   - HTTP 401 with `error.code`:
+     * Recoverable token expiration -> `"ID_TOKEN_EXPIRED"` / `"TOKEN_EXPIRED"` / `"UNAUTHORIZED"`
+       (Android will automatically force-refresh once via `getIdToken(true)` and retry ONCE).
+     * Permanent session invalidation -> Android immediately signs out Firebase and clears local session ONLY on these codes:
+       - `"TOKEN_REVOKED"`
+       - `"ID_TOKEN_REVOKED"`
+       - `"SESSION_REVOKED"`
+       - `"USER_DISABLED"`
+       - `"ACCOUNT_DISABLED"`
+       - `"AUTH_USER_DISABLED"`
+       - `"AUTH_TOKEN_REVOKED"`
+       - `"INVALID_SESSION"`
+       - `"ERROR_USER_DISABLED"`
+       - `"ERROR_USER_NOT_FOUND"`
+       - `"ERROR_USER_TOKEN_EXPIRED"`
+     * Domain-state 401/403/404 codes -> Android does NOT infinitely retry and does NOT blindly sign out Firebase when verification is needed:
+       - `"EMAIL_NOT_VERIFIED"` (401/403) -> routes user to Verify Email screen
+       - `"ACCOUNT_SUSPENDED"` (401/403) -> blocks access and signs user out with suspended message
+       - `"BACKEND_ACCOUNT_MISSING"` or `"ACCOUNT_NOT_FOUND"` (404) -> tells user profile sync hasn't completed
+   - IMPORTANT: Do NOT return generic `"TOKEN_REVOKED"` for simple expired ID tokens (`auth/id-token-expired`), otherwise the client will force sign-out instead of silently refreshing via `getIdToken(true)`. Map Firebase Admin errors as:
+     * `auth/id-token-expired` -> HTTP 401 `code: "ID_TOKEN_EXPIRED"`
+     * `auth/id-token-revoked` -> HTTP 401 `code: "ID_TOKEN_REVOKED"`
+     * `auth/user-disabled` -> HTTP 401 `code: "USER_DISABLED"`
+     * `auth/user-not-found` -> HTTP 401 `code: "ERROR_USER_NOT_FOUND"`
+     * Missing/malformed Bearer token -> HTTP 401 `code: "AUTH_REQUIRED"`
+
+1.3 Guest-Allowed Public GET Endpoints (No Authorization Header Required)
+When unauthenticated (guest mode), Android permits unauthenticated GET requests
+ONLY on these exact route patterns; the server MUST allow anonymous GET on them:
+  - GET /api/v1/health
+  - GET /api/v1/app/config
+  - GET /api/v1/legal/documents
+  - GET /api/v1/catalog/*
+  - GET /api/v1/feed
+  - GET /api/v1/posts/{postId} and /posts/{postId}/comments (NOT /posts/me/*)
+  - GET /api/v1/profiles/{username} and sub-resources (NOT /profiles/me*)
+  - GET /api/v1/communities and /communities/*
+  - GET /api/v1/projects and /projects/*
+  - GET /api/v1/search
+  - GET /api/v1/discover/*
+  - GET /api/v1/recommendations
+  - GET /api/v1/support
+  - GET /api/v1/supporters
+
+1.4 Standard JSON Response Envelopes (MANDATORY FOR ALL ENDPOINTS)
+Android's `safeApiCall` REQUIRES `{ "success": true, "data": ... }` on 2xx responses.
+If `success` is false or `data` is missing/null, Android treats it as `EMPTY_RESPONSE`.
+
+Success Envelope (`ApiSuccessEnvelope<T>`):
+{
+  "success": true,
+  "data": { ... }, // or [ ... ] for raw array endpoints (catalogues & legal docs)
+  "meta": {
+    "requestId": "and_...",
+    "timestamp": "2026-12-04T10:00:00.000Z",
+    "pagination": {
+      "nextCursor": "cursor_string_or_null",
+      "hasMore": false,
+      "limit": 20
+    }
+  }
+}
+
+Error Envelope (`ApiErrorEnvelope`):
+{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Human-readable message shown directly to the user.",
+    "retryable": false,
+    "details": [
+      {
+        "field": "username",
+        "code": "ALREADY_EXISTS",
+        "message": "Field-specific validation message (prioritized by Android UI)."
+      }
+    ]
+  },
+  "meta": {
+    "requestId": "and_...",
+    "timestamp": "2026-12-04T10:00:00.000Z"
+  }
+}
+
+Pagination Rules:
+- Cursor-based pagination via `?cursor=<opaque>&limit=<int>` (and `?before=<id>` for chat history).
+- Android puts `nextCursor` both on list DTOs (`FeedResponseDto.nextCursor`, etc.) and `meta.pagination.nextCursor`. Always populate `data.nextCursor` directly on paginated list objects (and optionally mirror in `meta.pagination`).
+
+================================================================================
+2. COMPLETE REST API ENDPOINT REFERENCE (ALL 13 MODULES)
+================================================================================
+All endpoints below are prefixed with: https://devsphereio.netlify.app/api/v1/
+
+--------------------------------------------------------------------------------
+2.1 SYSTEM, HEALTH, CONFIG, CATALOGUES & LEGAL
+--------------------------------------------------------------------------------
+1) GET health  [Public]
+   Response data:
+   { "status": "ok", "service": "devsphere-api", "version": "1.0.0" }
+
+2) GET app/config  [Public]
+   Response data:
+   {
+     "minimumAppVersion": "1.0.0",
+     "latestAppVersion": "1.0.0",
+     "maintenanceMode": false,
+     "supportEmail": "techgenerativeuniverse.zm@gmail.com",
+     "features": { "messaging": true, "push": true, "projects": true, "aiAssistant": true },
+     "legalVersion": "2026-01"
+   }
+
+3) GET app/bootstrap  [Auth]
+   Response data:
+   {
+     "serverTime": "2026-12-04T10:00:00Z",
+     "catalogueVersion": "v1",
+     "unreadNotificationCount": 0,
+     "unreadMessageCount": 0,
+     "onboardingRequired": false,
+     "featureFlags": { "messaging": true, "push": true, "projects": true, "aiAssistant": true }
+   }
+
+4) GET catalog/specializations  [Public]
+5) GET catalog/technologies?specializationId={id}&q={query}&cursor={c}&limit={50}  [Public]
+6) GET catalog/interests  [Public]
+7) GET catalog/experience-levels  [Public]
+8) GET catalog/project-categories  [Public]
+9) GET catalog/contributor-roles  [Public]
+10) GET catalog/achievement-definitions  [Public]
+    Response data (JSON array of CatalogItemDto):
+    [
+      {
+        "id": "mobile",
+        "label": "Mobile Engineering",
+        "category": "engineering",
+        "compatibleSpecializationIds": ["mobile"],
+        "specializationIds": ["mobile"],
+        "description": "Optional summary",
+        "active": true,
+        "sortOrder": 1
+      }
+    ]
+
+11) GET legal/documents  [Public]
+    Response data (JSON array of LegalDocumentDto):
+    [
+      {
+        "id": "terms",
+        "title": "Terms of Service",
+        "version": "1.0",
+        "summary": "Platform rules",
+        "content": "Full policy text...",
+        "updatedAt": "2026-12-01T00:00:00Z"
+      }
+    ]
+
+--------------------------------------------------------------------------------
+2.2 AUTHENTICATION & SESSION MANAGEMENT (FIREBASE AUTH + NEXT.JS SYNC)
+--------------------------------------------------------------------------------
+NOTE: Firebase Auth SDK handles account creation, password hashing, email
+verification links, password reset emails, and ID-token issuance/refresh.
+The server MUST NOT issue custom JWTs or require passwords.
+
+12) POST auth/register  [Auth: Bearer Firebase ID Token]
+    Called immediately after Android creates the Firebase user & sends email verification.
+    Server verifies `decoded.uid === body.firebaseUid`.
+    Request body:
+    {
+      "firebaseUid": "<decoded.uid>",
+      "displayName": "Ada Lovelace",
+      "username": "ada_dev",
+      "email": "ada@example.com"
+    }
+    Validation rules expected by client:
+    - Check unique lowercase `username` (`^[A-Za-z0-9_]{3,30}$`); return 409 `USERNAME_TAKEN` if taken.
+    - Check unique lowercase `email` / `firebaseUid`.
+    - Reject reserved creator impersonation if needed, EXCEPT note that `@lghp`, `@luizgenz`, `@techgu` are strictly client-side rendering tags and server must NOT auto-create synthetic accounts for them.
+    - Create `accounts/{uid}` and `profiles/{uid}` docs atomically.
+    Response data:
+    {
+      "userId": "<uid>",
+      "firebaseUid": "<uid>",
+      "email": "ada@example.com",
+      "username": "ada_dev",
+      "emailVerificationRequired": true,
+      "verificationSent": true,
+      "user": { ...AuthUserDto } // optional when emailVerificationRequired=false
+    }
+
+13) POST auth/login  [Auth: Bearer Firebase ID Token]
+    Called after Firebase `signInWithEmailAndPassword` OR after `reload()` confirms `emailVerified`.
+    Server verifies `decoded.uid === body.firebaseUid`.
+    - If `accounts/{uid}` does not exist -> return HTTP 404 `code: "BACKEND_ACCOUNT_MISSING"`.
+    - If `accountStatus === "suspended"` -> return HTTP 403 `code: "ACCOUNT_SUSPENDED"`.
+    - If email verification is required and `!decoded.email_verified` -> return HTTP 401 `code: "EMAIL_NOT_VERIFIED"`.
+    - Otherwise sync `emailVerified: decoded.email_verified` and upsert `auth_sessions/{deviceId}` for the user's device.
+    Request body:
+    {
+      "firebaseUid": "<uid>",
+      "email": "ada@example.com",
+      "device": {
+        "deviceId": "and_<uuid>",
+        "platform": "android",
+        "appVersion": "1.0.0"
+      }
+    }
+    Response data:
+    {
+      "user": {
+        "id": "<uid>",
+        "firebaseUid": "<uid>",
+        "username": "ada_dev",
+        "displayName": "Ada Lovelace",
+        "email": "ada@example.com",
+        "avatarUrl": "https://res.cloudinary.com/...|null",
+        "emailVerified": true,
+        "accountStatus": "active",
+        "onboardingRequired": true,
+        "createdAt": "2026-12-04T10:00:00Z"
+      }
+    }
+
+14) GET auth/me  [Auth: Bearer Firebase ID Token]
+    Called on app cold start / bootstrap refresh.
+    Response data:
+    { "user": AuthUserDto }
+
+15) POST auth/logout  [Auth: Bearer Firebase ID Token]
+    Called before Android invokes `FirebaseAuth.signOut()`.
+    Request body: { "deviceId": "and_<uuid>" }
+    Server marks matching `auth_sessions` doc revoked and deactivates device push token.
+    Response data: { "ok": true, "loggedOut": true }
+
+16) POST auth/logout-all  [Auth: Bearer Firebase ID Token]
+    Server MUST call `await admin.auth().revokeRefreshTokens(decoded.uid)`, mark all
+    `auth_sessions` for `uid` as `revoked: true`, and deactivate all push devices.
+    Response data: { "ok": true, "revokedSessions": 3 }
+
+17) GET auth/sessions  [Auth: Bearer Firebase ID Token]
+    Response data:
+    {
+      "sessions": [
+        {
+          "id": "sess_123",
+          "deviceName": "Android device",
+          "platform": "android",
+          "lastSeenAt": "2026-12-04T10:00:00Z",
+          "current": true
+        }
+      ]
+    }
+
+18) DELETE auth/sessions/{sessionId}  [Auth: Bearer Firebase ID Token]
+    Revokes the specified session (and optionally revokes Firebase tokens if current/all).
+    Response data: { "ok": true, "revoked": true }
+
+--------------------------------------------------------------------------------
+2.3 ONBOARDING
+--------------------------------------------------------------------------------
+All onboarding routes require [Auth].
+
+19) GET onboarding
+    Response data:
+    {
+      "completed": false,
+      "currentStep": "specializations",
+      "answers": {
+        "specializationIds": ["mobile"],
+        "technologyIds": ["kotlin"],
+        "customTechnologies": ["KMP"],
+        "experienceLevel": "senior",
+        "interestIds": ["ai"],
+        "goalIds": ["collaborate"],
+        "bio": "Building Android apps",
+        "countryCode": "ZM",
+        "city": "Lusaka",
+        "githubUrl": "https://github.com/...",
+        "portfolioUrl": "https://..."
+      },
+      "availableSteps": ["specializations","technologies","experience","interests","goals","identity"]
+    }
+
+20) PUT onboarding/specializations   Body: { "specializationIds": ["mobile"] }
+21) PUT onboarding/technologies      Body: { "technologyIds": ["kotlin"], "customTechnologies": ["Jetpack"] }
+22) PUT onboarding/experience        Body: { "experienceLevel": "senior" }
+23) PUT onboarding/interests         Body: { "interestIds": ["ai", "devtools"] }
+24) PUT onboarding/goals             Body: { "goalIds": ["ship_projects"] }
+25) PUT onboarding/identity          Body: { "bio": "...", "countryCode": "ZM", "city": "Lusaka", "githubUrl": "...", "portfolioUrl": "..." }
+26) POST onboarding/complete         Body: (none)
+    Response data (for #20-#26):
+    { "nextStep": "technologies|null", "completed": false, "completedAt": "ISO-8601|null", "profileCompletion": 100 }
+    Note: On `POST onboarding/complete`, set `accounts/{uid}.onboardingRequired = false`,
+    `onboardingCompleted = true`, and copy answers onto `profiles/{uid}`.
+
+--------------------------------------------------------------------------------
+2.4 PROFILES, RELATIONSHIPS & MODERATION
+--------------------------------------------------------------------------------
+27) GET profiles/me  [Auth]
+28) GET profiles/{username}  [Public/Auth]
+    Response data (`DeveloperProfileDto`):
+    {
+      "id": "<uid>",
+      "username": "ada_dev",
+      "displayName": "Ada Lovelace",
+      "avatarUrl": "https://...|null",
+      "coverUrl": "https://...|null",
+      "bio": "string|null",
+      "location": "Lusaka, ZM|null",
+      "specializations": ["Mobile Engineering"],
+      "technologies": ["Kotlin", "Jetpack Compose"],
+      "interests": ["AI"],
+      "experienceLevel": "Senior",
+      "supporterBadge": false,
+      "verified": false,
+      "roleBadge": "Founder|null",
+      "links": {
+        "githubUrl": "string|null",
+        "linkedinUrl": "string|null",
+        "portfolioUrl": "string|null",
+        "otherLinks": [{ "label": "Website", "url": "https://..." }]
+      },
+      "counts": { "followers": 1240, "following": 48, "projects": 4, "posts": 19 },
+      "relationship": {
+        "following": false,
+        "followedBy": false,
+        "followRequestPending": false,
+        "privateAccount": false,
+        "blockedByMe": false,
+        "blockedByThem": false,
+        "blocked": false,
+        "canMessage": true,
+        "relationshipStatus": "NOT_FOLLOWING|FOLLOWING|REQUEST_PENDING|MUTUAL|FOLLOWED_BY|BLOCKED_BY_ME|BLOCKED_BY_THEM|PRIVATE_REQUIRES_APPROVAL|SELF|UNAVAILABLE",
+        "relationshipUpdatedAt": "ISO-8601|null"
+      },
+      "privacy": {
+        "privateAccount": false,
+        "showOnlineStatus": true,
+        "showProjects": true,
+        "showMemberships": true,
+        "allowMessageRequests": "everyone|followers|nobody"
+      },
+      "isSelf": false,
+      "unavailable": false,
+      "updatedAt": "ISO-8601|null"
+    }
+
+29) PATCH profiles/me  [Auth]
+    Request:
+    {
+      "displayName": "string|null",
+      "bio": "string|null",
+      "avatarAssetId": "ast_123|null",
+      "coverAssetId": "ast_456|null",
+      "location": "string|null",
+      "specializationIds": ["string"]|null,
+      "technologyIds": ["string"]|null,
+      "experienceLevel": "string|null"
+    }
+    Response data: DeveloperProfileDto
+
+30) PUT profiles/me/privacy  [Auth]
+    Request & Response:
+    { "privateAccount": false, "showOnlineStatus": true, "showProjects": true, "showMemberships": true, "allowMessageRequests": "everyone|followers|nobody" }
+
+31) PUT profiles/me/links  [Auth]
+    Request & Response:
+    { "githubUrl": "string|null", "linkedinUrl": "string|null", "portfolioUrl": "string|null", "otherLinks": [{ "label": "string", "url": "string" }] }
+
+32) GET profiles/{username}/posts?cursor={c}&limit={20}  [Public/Auth]
+    Response data: FeedResponseDto { "items": [PostDto], "feedMode": "profile", "nextCursor": "string|null" }
+
+33) GET profiles/{username}/projects?type={created|collaborating}&cursor={c}&limit={20}  [Public/Auth]
+    Response data: { "items": [ProjectDto], "nextCursor": "string|null" }
+
+34) GET profiles/{username}/followers?cursor={c}&limit={20}  [Public/Auth]
+35) GET profiles/{username}/following?cursor={c}&limit={20}  [Public/Auth]
+    Response data: { "items": [DeveloperProfileDto], "nextCursor": "string|null" }
+
+36) POST profiles/{userId}/follow  [Auth]
+37) DELETE profiles/{userId}/follow  [Auth]
+    Response data: { "following": true, "relationshipStatus": "FOLLOWING|REQUEST_PENDING|NOT_FOLLOWING", "followRequestPending": false }
+    Note: If `privateAccount == true` on target, `POST follow` sets `followRequestPending = true`, `following = false`, `relationshipStatus = "REQUEST_PENDING"`.
+
+38) GET profiles/me/follow-requests?cursor={c}&limit={20}  [Auth]
+    Response data: { "items": [{ "id": "req_1", "userId": "u2", "username": "u2", "displayName": "U2", "avatarUrl": "...", "bio": "...", "createdAt": "..." }], "nextCursor": "string|null" }
+
+39) POST profiles/me/follow-requests/{requestId}/accept  [Auth]
+40) POST profiles/me/follow-requests/{requestId}/decline  [Auth]
+    Response data: GenericStatusResponseDto { "ok": true }
+
+41) POST users/{userId}/block  [Auth]
+42) DELETE users/{userId}/block  [Auth]
+    Response data: GenericStatusResponseDto { "ok": true }
+
+43) POST users/{userId}/report  [Auth]
+    Request:  { "targetType": "user", "targetId": "{userId}", "reason": "spam", "details": "optional details" }
+    Response: { "reportId": "rep_1", "status": "received" }
+
+--------------------------------------------------------------------------------
+2.5 SOCIAL FEED, POSTS, COMMENTS & REACTIONS
+--------------------------------------------------------------------------------
+44) GET feed?type={personalized|following|latest}&topic={t}&cursor={c}&limit={20}  [Public/Auth]
+45) GET posts/me/bookmarks?cursor={c}&limit={20}  [Auth]
+46) GET posts/me/reposts?cursor={c}&limit={20}  [Auth]
+    Response data:
+    { "items": [PostDto], "feedMode": "personalized", "nextCursor": "string|null" }
+
+47) GET posts/{postId}  [Public/Auth]
+    Response data (`PostDto`):
+    {
+      "id": "post_1",
+      "author": {
+        "id": "<uid>", "username": "ada_dev", "displayName": "Ada",
+        "avatarUrl": "https://...|null", "verified": false, "roleBadge": null,
+        "supporterBadge": false, "following": false
+      },
+      "text": "Raw text preserving exact user mentions such as @lghp",
+      "images": [
+        { "id": "ast_1", "url": "https://res.cloudinary.com/...", "thumbnailUrl": "...", "width": 1080, "height": 720, "altText": null }
+      ],
+      "hashtags": ["kotlin"],
+      "mentions": ["ada_dev"],
+      "visibility": "public|followers|community",
+      "communityId": "comm_1|null",
+      "communityName": "string|null",
+      "likeCount": 1200,
+      "commentCount": 14,
+      "repostCount": 3,
+      "liked": false,
+      "bookmarked": false,
+      "reposted": false,
+      "reactions": [
+        { "emoji": "🔥", "count": 5, "reactedByMe": true }
+      ],
+      "createdAt": "ISO-8601",
+      "updatedAt": "ISO-8601|null"
+    }
+
+48) POST posts  [Auth]  Header: `Idempotency-Key: <UUID>`
+    Request: { "text": "string", "imageAssetIds": ["ast_1"], "visibility": "public|followers", "mentions": ["username"] }
+    Response: PostDto
+    IMPORTANT: Deduplicate by `(authorId, Idempotency-Key)` to prevent duplicates on offline OutboxSyncWorker retries.
+
+49) PATCH posts/{postId}  [Auth]
+    Request:  { "text": "string", "mentions": ["string"] }
+    Response: PostDto
+
+50) DELETE posts/{postId}  [Auth]
+    Response: GenericStatusResponseDto { "ok": true, "deleted": true }
+
+51) POST posts/{postId}/like       / DELETE posts/{postId}/like       [Auth]
+52) POST posts/{postId}/bookmark   / DELETE posts/{postId}/bookmark   [Auth]
+53) POST posts/{postId}/repost     / DELETE posts/{postId}/repost     [Auth]
+    Response: { "liked": true, "likeCount": 11, "bookmarked": true, "reposted": false, "repostCount": 1 }
+
+54) POST posts/{postId}/reactions  [Auth]
+    Request:  { "emoji": "🔥" }
+    Response: { "reactions": [{ "emoji": "🔥", "count": 5, "reactedByMe": true }] }
+    SINGLE-REACTION RULE: Each user holds AT MOST 1 emoji reaction per post.
+    - Same active emoji -> remove reaction (toggle off).
+    - Different emoji -> replace user's old emoji with new emoji cleanly.
+
+55) GET posts/{postId}/comments?cursor={c}&limit={20}  [Public/Auth]
+    Response: { "items": [CommentDto], "nextCursor": "string|null" }
+    CommentDto:
+    {
+      "id": "cmt_1", "postId": "post_1", "parentCommentId": null,
+      "author": AuthorSummaryDto, "text": "...", "mentions": [],
+      "likeCount": 2, "replyCount": 1, "liked": false,
+      "reactions": [{ "emoji": "👏", "count": 1, "reactedByMe": false }],
+      "replies": [CommentDto], "createdAt": "ISO-8601", "updatedAt": "ISO-8601|null"
+    }
+
+56) POST posts/{postId}/comments  [Auth]     Request: { "text": "string", "mentions": ["string"] } -> CommentDto
+57) POST comments/{commentId}/replies  [Auth] Request: { "text": "string", "mentions": ["string"] } -> CommentDto
+58) PATCH comments/{commentId}  [Auth]       Request: { "text": "string", "mentions": ["string"] } -> CommentDto
+59) DELETE comments/{commentId}  [Auth]      Response: GenericStatusResponseDto
+60) POST comments/{commentId}/like / DELETE comments/{commentId}/like  [Auth] -> ReactionResultDto
+61) POST comments/{commentId}/reactions  [Auth] Request: { "emoji": "👏" } -> { "reactions": [EmojiReactionDto] }
+
+--------------------------------------------------------------------------------
+2.6 IMAGE UPLOADS (CLOUDINARY SIGNED PIPELINE)
+--------------------------------------------------------------------------------
+62) POST uploads/images/sign  [Auth]
+    Request:
+    {
+      "purpose": "avatar|cover|post|project|community",
+      "contentType": "image/jpeg|image/png|image/webp",
+      "sizeBytes": 348192,
+      "checksum": "<64-char sha256 hex>"
+    }
+    Response:
+    {
+      "assetId": "ast_123",
+      "uploadUrl": "https://api.cloudinary.com/v1_1/<cloud_name>/image/upload",
+      "uploadFields": {
+        "api_key": "<cloudinary api key>",
+        "timestamp": "1733300000",
+        "signature": "<cloudinary sha1 signature>",
+        "folder": "devsphere/posts",
+        "public_id": "ast_123"
+      },
+      "publicDeliveryUrl": "https://res.cloudinary.com/<cloud_name>/image/upload/...",
+      "expiresAt": "2026-12-04T10:15:00Z",
+      "maxBytes": 10485760
+    }
+
+    Then Android uploads DIRECTLY to `{uploadUrl}` via multipart/form-data
+    using `plainHttpClient` (NO `Authorization` header sent to Cloudinary),
+    sending every entry in `uploadFields` plus `file` part (`upload.jpg/.png/.webp`).
+
+63) POST uploads/images/complete  [Auth]
+    Request:
+    {
+      "assetId": "ast_123",
+      "providerAssetId": "<cloudinary public_id>",
+      "secureUrl": "<cloudinary secure_url>"
+    }
+    Response:
+    { "assetId": "ast_123", "status": "ready", "url": "https://res.cloudinary.com/..." }
+
+64) DELETE uploads/images/{assetId}  [Auth]
+    Deletes Cloudinary asset (if owned by caller) and marks `uploaded_assets/{assetId}` deleted.
+    Response: GenericStatusResponseDto
+
+--------------------------------------------------------------------------------
+2.7 COMMUNITIES
+--------------------------------------------------------------------------------
+65) GET communities?filter={recommended|popular|new|joined}&query={q}&category={cat}&visibility={v}&cursor={c}&limit={20}  [Public/Auth]
+    Response: { "items": [CommunityDto], "nextCursor": "string|null" }
+
+66) GET communities/{communityId}  [Public/Auth]
+    Response (`CommunityDto`):
+    {
+      "id": "comm_1", "name": "Kotlin Builders", "slug": "kotlin-builders",
+      "description": "...", "categoryId": "mobile", "categoryLabel": "Mobile",
+      "visibility": "public|private", "coverUrl": "https://...|null", "imageUrl": "https://...|null",
+      "memberCount": 1500, "postCount": 42, "rules": ["Be respectful"], "tags": ["kotlin"],
+      "membershipStatus": "owner|moderator|member|pending|not_member",
+      "viewerRole": "owner|moderator|member|null",
+      "recentActivityAt": "ISO-8601|null", "createdAt": "ISO-8601|null"
+    }
+
+67) GET communities/{communityId}/members?cursor={c}&limit={20}  [Public/Auth]
+    Response: { "items": [{ "userId": "...", "username": "...", "displayName": "...", "avatarUrl": "...", "role": "owner|moderator|member", "joinedAt": "..." }], "nextCursor": "string|null" }
+
+68) GET communities/{communityId}/posts?cursor={c}&limit={20}  [Public/Auth]
+    Response: FeedResponseDto
+
+69) POST communities  [Auth]
+    Request: { "name": "...", "slug": "...", "description": "...", "categoryId": "...", "visibility": "public|private", "rules": ["..."], "imageAssetId": "ast_1|null" }
+    Response: CommunityDto
+
+70) PATCH communities/{communityId}  [Auth]
+    Request: { "name": null, "description": "...", "categoryId": null, "visibility": null, "rules": null } -> CommunityDto
+
+71) DELETE communities/{communityId}  [Auth] -> GenericStatusResponseDto
+72) POST communities/{communityId}/join  [Auth]
+73) DELETE communities/{communityId}/membership  [Auth]
+    Response (#72-#73): { "membershipStatus": "member|pending|not_member", "memberCount": 1501 }
+
+74) POST communities/{communityId}/join-requests/{requestId}/approve  [Auth] -> GenericStatusResponseDto
+75) POST communities/{communityId}/join-requests/{requestId}/decline  [Auth] -> GenericStatusResponseDto
+76) POST communities/{communityId}/posts  [Auth]
+    Request: { "text": "...", "imageAssetIds": ["ast_1"], "visibility": "community", "mentions": [] } -> PostDto
+77) DELETE communities/{communityId}/posts/{postId}  [Auth] -> GenericStatusResponseDto
+78) POST communities/{communityId}/members/{userId}/role  [Auth]  Request: { "role": "moderator|member" } -> GenericStatusResponseDto
+79) DELETE communities/{communityId}/members/{userId}  [Auth] -> GenericStatusResponseDto
+80) POST communities/{communityId}/report  [Auth]  Request: { "targetType": "community", "targetId": "{communityId}", "reason": "...", "details": null } -> ReportResponseDto
+
+--------------------------------------------------------------------------------
+2.8 PROJECTS & COLLABORATION WORKSPACE
+--------------------------------------------------------------------------------
+81) GET projects?query={q}&category={cat}&technology={t}&openToContributors={bool}&status={s}&filter={f}&cursor={c}&limit={20}  [Public/Auth]
+    Response: { "items": [ProjectDto], "nextCursor": "string|null" }
+
+82) GET projects/{projectId}  [Public/Auth]
+    Response (`ProjectDto`):
+    {
+      "id": "proj_1", "title": "PulseSync", "summary": "...", "description": "...",
+      "categoryId": "devtools", "categoryLabel": "Developer Tools",
+      "visibility": "public|private", "status": "in_development|beta|launched|paused",
+      "technologies": ["Kotlin", "Compose"], "coverUrl": null, "logoUrl": null,
+      "repositoryUrl": "https://...", "demoUrl": null, "documentationUrl": null,
+      "owner": AuthorSummaryDto, "collaborationEnabled": true, "applicationsOpen": true,
+      "requiredRoles": ["android", "backend"], "contributorCount": 4, "capacity": 8,
+      "followerCount": 120, "following": false,
+      "viewerMembershipState": "OWNER|ADMIN|CONTRIBUTOR|VIEWER|APPLICATION_PENDING|APPLICATION_DECLINED|INVITED|NOT_MEMBER|COLLABORATION_CLOSED|PROJECT_PRIVATE_OR_UNAVAILABLE",
+      "viewerRole": "owner|admin|contributor|viewer|null",
+      "viewerApplicationId": "app_1|null", "viewerInvitationId": "inv_1|null",
+      "resources": [{ "id": "res_1", "title": "Docs", "url": "https://...", "description": null, "type": "docs|repo|design|other", "createdAt": "..." }],
+      "createdAt": "ISO-8601", "updatedAt": "ISO-8601"
+    }
+
+83) GET projects/{projectId}/activity?cursor={c}&limit={20}  [Public/Auth]
+84) GET projects/{projectId}/discussions?cursor={c}&limit={20}  [Public/Auth]
+    Response: { "items": [ProjectDiscussionItemDto], "nextCursor": "string|null" }
+85) GET projects/{projectId}/members?cursor={c}&limit={20}  [Public/Auth]
+    Response: { "items": [ProjectMemberDto], "nextCursor": "string|null" }
+
+86) POST projects  [Auth]
+    Request: { "title": "...", "summary": "...", "description": "...", "categoryId": "...", "visibility": "public|private", "status": "in_development", "technologyIds": ["kotlin"], "coverAssetId": null, "logoAssetId": null, "repositoryUrl": null, "demoUrl": null, "collaborationEnabled": true, "requiredRoles": ["android"], "capacity": 8 } -> ProjectDto
+87) PATCH projects/{projectId}  [Auth] -> ProjectDto
+88) DELETE projects/{projectId}  [Auth] -> GenericStatusResponseDto
+89) POST projects/{projectId}/follow  / DELETE projects/{projectId}/follow  [Auth] -> FollowActionResponseDto
+90) POST projects/{projectId}/applications  [Auth]
+    Request: { "role": "android", "introduction": "...", "contributionPlan": "...", "skills": ["Kotlin"], "previousProjects": [], "portfolioUrl": null, "githubUrl": null, "availability": "flexible|part_time|full_time", "message": null } -> ProjectApplicationDto
+91) GET projects/{projectId}/applications?status={pending|accepted|declined}&cursor={c}&limit={20}  [Auth] -> { "items": [ProjectApplicationDto], "nextCursor": null }
+92) GET project-applications/me?status={s}&cursor={c}&limit={20}  [Auth] -> { "items": [ProjectApplicationDto], "nextCursor": null }
+93) POST project-applications/{applicationId}/decision  [Auth]  Request: { "decision": "accepted|declined", "message": null } -> ProjectApplicationDto
+94) DELETE project-applications/{applicationId}  [Auth] -> GenericStatusResponseDto
+95) POST projects/{projectId}/invitations  [Auth]  Request: { "userId": "...", "role": "contributor", "message": null } -> GenericStatusResponseDto
+96) POST project-invitations/{invitationId}/accept  / decline  [Auth] -> GenericStatusResponseDto
+97) PATCH projects/{projectId}/members/{userId}/role  [Auth]  Request: { "role": "admin|contributor|viewer" } -> GenericStatusResponseDto
+98) DELETE projects/{projectId}/members/{userId}  [Auth] -> GenericStatusResponseDto
+99) POST projects/{projectId}/leave  [Auth] -> GenericStatusResponseDto
+100) POST projects/{projectId}/transfer-ownership  [Auth]  Request: { "newOwnerId": "..." } -> GenericStatusResponseDto
+101) POST projects/{projectId}/discussions  / POST projects/{projectId}/updates  [Auth]
+     Request: { "text": "...", "imageAssetIds": [], "type": "question|progress|announcement" } -> ProjectDiscussionItemDto
+102) POST projects/{projectId}/discussions/{discussionId}/comments  [Auth]  Request: { "text": "...", "mentions": [] } -> CommentDto
+103) POST projects/{projectId}/discussions/{discussionId}/reactions  [Auth]  Request: { "emoji": "🚀" } -> { "reactions": [EmojiReactionDto] }
+104) POST projects/{projectId}/resources  [Auth]  Request: { "title": "...", "url": "...", "description": null, "type": "repo|docs|design|other" } -> ProjectResourceDto
+105) DELETE project-resources/{resourceId}  [Auth] -> GenericStatusResponseDto
+106) PATCH projects/{projectId}/settings  [Auth]  Request: { "visibility": null, "collaborationEnabled": true, "capacity": 10, "allowedRoles": ["android"], "applicationsOpen": true } -> ProjectDto
+
+--------------------------------------------------------------------------------
+2.9 MESSAGING, MESSAGE REQUESTS & TYPING
+--------------------------------------------------------------------------------
+All messaging endpoints require [Auth].
+
+107) GET conversations?cursor={c}&limit={20}
+     Response: { "items": [ConversationDto], "nextCursor": "string|null" }
+108) POST conversations
+     Request:  { "recipientUserId": "<uid>", "initialMessage": "string|null" } -> ConversationDto
+109) GET conversations/{conversationId} -> ConversationDto
+110) GET conversations/{conversationId}/messages?before={id}&cursor={c}&limit={30}
+     Response: { "items": [ChatMessageDto], "nextCursor": "string|null" }
+111) POST conversations/{conversationId}/messages
+     Request:  { "text": "...", "imageAssetIds": ["ast_1"], "clientMessageId": "<UUID>" } -> ChatMessageDto
+     CRITICAL: Deduplicate by `(conversationId, senderId, clientMessageId)` for offline OutboxSyncWorker retries!
+112) DELETE messages/{messageId} -> GenericStatusResponseDto
+113) POST messages/{messageId}/reactions  Request: { "emoji": "❤️" } -> { "reactions": [EmojiReactionDto] }
+114) POST conversations/{conversationId}/read -> GenericStatusResponseDto
+115) POST conversations/{conversationId}/typing -> GenericStatusResponseDto
+116) DELETE conversations/{conversationId}/typing -> GenericStatusResponseDto
+117) DELETE conversations/{conversationId} -> GenericStatusResponseDto (soft-hide conversation for caller)
+118) POST conversations/{conversationId}/report  Request: { "targetType": "conversation", "targetId": "{conversationId}", "reason": "...", "details": null } -> ReportResponseDto
+119) GET message-requests?cursor={c}&limit={20} -> { "items": [MessageRequestDto], "nextCursor": null }
+120) POST message-requests/{requestId}/accept  / decline  / block -> GenericStatusResponseDto
+
+--------------------------------------------------------------------------------
+2.10 NOTIFICATIONS & FCM PUSH DEVICES
+--------------------------------------------------------------------------------
+All notification & device endpoints require [Auth].
+
+121) GET notifications?cursor={c}&limit={20}&unreadOnly={bool}
+     Response: { "items": [NotificationDto], "unreadCount": 3, "nextCursor": "string|null" }
+122) GET notifications/unread-count -> { "unreadCount": 3 }
+123) POST notifications/{notificationId}/read -> GenericStatusResponseDto
+124) POST notifications/read-all -> GenericStatusResponseDto
+125) DELETE notifications/{notificationId} -> GenericStatusResponseDto
+126) GET notification-preferences / PUT notification-preferences
+     Request & Response:
+     {
+       "pushEnabled": true, "inAppEnabled": true, "emailEnabled": false,
+       "categories": { "likes": true, "comments": true, "follows": true, "messages": true, "projects": true },
+       "quietHours": { "enabled": false, "start": "22:00", "end": "07:00", "timezone": "UTC" },
+       "messagePreview": "hide|show"
+     }
+127) POST devices/push-tokens
+     Request: { "deviceId": "and_<uuid>", "platform": "android", "provider": "fcm", "token": "<FCM>", "appVersion": "1.0.0", "locale": "en", "timezone": "Africa/Lusaka" }
+     Response: { "deviceId": "and_<uuid>", "registered": true, "lastSeenAt": "ISO-8601" }
+128) PATCH devices/{deviceId}  Request: { "token": "...", "appVersion": "...", "active": true } -> GenericStatusResponseDto
+129) DELETE devices/{deviceId} -> GenericStatusResponseDto
+130) POST devices/push-token/refresh  Request: { "deviceId": "and_<uuid>", "token": "<new FCM>" } -> GenericStatusResponseDto
+
+--------------------------------------------------------------------------------
+2.11 SEARCH, DISCOVERY & RECOMMENDATIONS
+--------------------------------------------------------------------------------
+131) GET search?q={query}&type={developer|post|project|community|technology|null}&cursor={c}&limit={20}  [Public/Auth]
+132) GET recommendations?type={feed}&cursor={c}&limit={20}  [Public/Auth]
+     Response (`SearchResponseDto`):
+     { "results": [...], "items": [...], "developers": [], "posts": [], "projects": [], "communities": [], "technologies": [], "query": "...", "nextCursor": null }
+133) GET discover/developers?cursor={c}&limit={20}  [Public/Auth]
+134) GET discover/projects?cursor={c}&limit={20}  [Public/Auth]
+135) GET discover/communities?cursor={c}&limit={20}  [Public/Auth]
+136) GET discover/topics?cursor={c}&limit={20}  [Public/Auth] -> { "items": [CatalogItemDto] }
+137) POST recommendations/feedback  [Auth]  Request: { "itemType": "...", "itemId": "...", "action": "not_interested|show_more|hide_topic", "topicId": null } -> GenericStatusResponseDto
+138) POST recommendations/reset  [Auth] -> GenericStatusResponseDto
+
+--------------------------------------------------------------------------------
+2.12 GEMINI DEV ASSISTANT (/ai/*)
+--------------------------------------------------------------------------------
+All AI endpoints require [Auth]. Read/Call timeout on Android is 90s.
+
+139) POST ai/conversations         Request: { "title": "string|null" } -> AiConversationDto
+140) GET ai/conversations?cursor={c}&limit={20} -> { "items": [AiConversationDto], "nextCursor": null }
+141) GET ai/conversations/{conversationId} -> AiConversationDto
+142) PATCH ai/conversations/{conversationId}  Request: { "title": "..." } -> AiConversationDto
+143) DELETE ai/conversations/{conversationId} -> GenericStatusResponseDto
+144) GET ai/conversations/{conversationId}/messages?cursor={c}&limit={50} -> { "items": [AiMessageDto], "nextCursor": null }
+145) POST ai/chat
+     Request: { "conversationId": "aicon_1|null", "message": "...", "responseMode": "stream|json", "context": { "projectId": null, "selectedCode": null } }
+     - If `responseMode === "stream"`: return `Content-Type: text/event-stream` with SSE events:
+         event: message.start
+         data: {"conversationId":"aicon_1","messageId":"aimsg_2"}
+
+         event: message.delta
+         data: {"conversationId":"aicon_1","messageId":"aimsg_2","delta":"chunk"}
+
+         event: error
+         data: {"message":"Optional error"}
+
+         data: [DONE]
+     - If `responseMode === "json"` (fallback): return `ApiSuccessEnvelope<AiChatResponseDto>`:
+         { "conversationId": "aicon_1", "message": AiMessageDto, "usage": AiUsageDto }
+146) POST ai/messages/{messageId}/feedback  Request: { "rating": "helpful|not_helpful", "reason": null } -> GenericStatusResponseDto
+147) POST ai/messages/{messageId}/regenerate -> AiChatResponseDto
+148) GET ai/usage -> { "usedRequests": 5, "dailyLimit": 50, "remaining": 45, "inputTokens": 1200, "outputTokens": 3400, "resetAt": "ISO-8601|null" }
+149) GET ai/suggestions -> { "items": [{ "id": "sug_1", "title": "...", "prompt": "...", "category": null }] }
+
+--------------------------------------------------------------------------------
+2.13 VOLUNTARY SUPPORT & LIPILA ZMW PAYMENTS
+--------------------------------------------------------------------------------
+150) GET support  [Public]
+     Response: { "enabled": true, "currency": "ZMW", "presetsMinor": [1000, 2500, 5000, 10000, 25000, 50000], "minAmountMinor": 500, "maxAmountMinor": 1000000, "disclosureText": "...", "recipientPhoneNumber": "+260...", "appPhoneNumber": "+260...", "supportedNetworks": ["MTN", "Airtel", "Zamtel"] }
+151) GET support/contributions/me?cursor={c}&limit={20}  [Auth] -> { "items": [SupportContributionDto], "nextCursor": null }
+152) POST support/contributions  [Auth]  Header: `Idempotency-Key: <UUID>`
+     Request: { "amountMinor": 5000, "currency": "ZMW", "phoneNumber": "260977123456", "anonymous": false, "displaySupporterBadge": true, "returnContext": "android" }
+     Response (`SupportContributionDto`):
+     {
+       "id": "contrib_1", "contributionId": "contrib_1", "status": "pending|processing|successful|failed|cancelled|refunded",
+       "amountMinor": 5000, "currency": "ZMW", "displayAmount": "ZMW 50.00",
+       "phoneNumber": "260977123456", "recipientPhoneNumber": "+260...",
+       "anonymous": false, "displaySupporterBadge": true,
+       "providerReference": "lipila_ref_123", "receiptUrl": null,
+       "paymentInstructions": { "provider": "lipila", "checkoutUrl": "https://...", "reference": "lipila_ref_123", "instructionsText": "...", "phonePrompt": "...", "recipientPhoneNumber": "+260...", "payerPhoneNumber": "260977123456" },
+       "expiresAt": "ISO-8601|null", "createdAt": "ISO-8601", "updatedAt": "ISO-8601"
+     }
+     IMPORTANT: Deduplicate by `(userId, Idempotency-Key)`! Never expose Lipila secret keys to Android. Initiate the Lipila MoMo collection prompt from `phoneNumber` to the app's configured Lipila/merchant receiving phone number (`recipientPhoneNumber`/`appPhoneNumber`).
+153) GET support/contributions/{contributionId}  [Auth] -> SupportContributionDto
+154) GET support/contributions/{contributionId}/status  [Auth] -> SupportContributionDto
+155) GET support/receipts/{contributionId}  [Auth] -> SupportContributionDto
+156) GET supporters?cursor={c}&limit={20}  [Public] -> { "items": [{ "displayName": "...", "username": "...", "avatarUrl": "...", "supporterSince": "..." }], "nextCursor": null }
+157) GET supporters/me  [Auth] -> SupporterPreferencesDto
+158) PUT supporters/me/preferences  [Auth]  Request & Response: { "publicName": "string|null", "anonymous": false, "displaySupporterBadge": true }
+
+================================================================================
+3. FCM PUSH NOTIFICATION & DEEP LINK PAYLOAD CONTRACT
+================================================================================
+When Next.js sends push notifications via Firebase Admin SDK (`admin.messaging()`),
+include a `data` map matching `DevSphereMessagingService.kt` & `DeepLinkParser.kt`:
+
+Data payload keys:
+  {
+    "recipientUserId": "<Firebase UID of intended recipient>",
+    "notificationId": "notif_123",
+    "type": "activity|message|follow_request|project|comment|like|support",
+    "targetType": "post|profile|project|community|conversation|support|notifications",
+    "targetId": "<postId|username|projectId|communityId|conversationId|contributionId>",
+    "title": "New comment",
+    "body": "Ada replied to your post" // Respect recipient notification_preferences.messagePreview == "hide" for DMs!
+  }
+
+Deep links supported by AndroidManifest / DeepLinkParser:
+  - https://devsphereio.netlify.app/posts/{postId}
+  - https://devsphereio.netlify.app/profiles/{username}
+  - https://devsphereio.netlify.app/projects/{projectId}
+  - https://devsphereio.netlify.app/communities/{communityId}
+  - https://devsphereio.netlify.app/conversations/{conversationId}
+  - https://devsphereio.netlify.app/support/{contributionId}
+  - https://devsphereio.netlify.app/notifications
+  - devsphere://app/<resource>/<id>
+
+================================================================================
+4. DEFAULT FIRESTORE `(default)` DATABASE COLLECTIONS & SCHEMAS
+================================================================================
+All collections live in the `(default)` Firestore database of project `devsphere-7d5c7`:
+
+1. accounts/{firebaseUid}
+   id, firebaseUid, email (unique lowercase), username (unique lowercase), displayName,
+   avatarUrl, emailVerified, accountStatus ("active"|"suspended"|"deleted"),
+   onboardingRequired, onboardingCompleted, onboardingStep, onboardingAnswers,
+   createdAt, updatedAt
+
+2. auth_sessions/{sessionId}
+   id, userId (Firebase UID), deviceId, deviceName, platform ("android"),
+   appVersion, revoked (boolean), lastSeenAt, createdAt
+
+3. profiles/{firebaseUid}
+   id, username, displayName, avatarAssetId, avatarUrl, coverAssetId, coverUrl,
+   bio, location, specializations, specializationIds, technologies, technologyIds,
+   interests, experienceLevel, supporterBadge, verified, roleBadge,
+   links ({ githubUrl, linkedinUrl, portfolioUrl, otherLinks }),
+   counts ({ followers, following, projects, posts }),
+   privacy ({ privateAccount, showOnlineStatus, showProjects, showMemberships, allowMessageRequests }),
+   createdAt, updatedAt
+
+4. relationships/{followerId}_{targetUserId}
+   followerId, targetUserId, status ("following"|"pending"|"blocked"), createdAt, updatedAt
+
+5. uploaded_assets/{assetId}
+   assetId, ownerUserId, purpose, contentType, sizeBytes, checksum,
+   provider ("cloudinary"), providerAssetId, url, thumbnailUrl, width, height,
+   status ("signed"|"ready"|"deleted"), expiresAt, createdAt
+
+6. posts/{postId}
+   id, authorId, text (raw unmodified user text), imageAssetIds, images, hashtags, mentions,
+   visibility ("public"|"followers"|"community"), communityId, communityName,
+   likeCount, likedByUserIds, bookmarkedByUserIds, repostCount, repostedByUserIds,
+   commentCount, reactionByUser (map<userId, emoji>), reactionCounts (map<emoji, int>),
+   idempotencyKey, createdAt, updatedAt
+
+7. comments/{commentId}
+   id, postId, discussionId, parentCommentId, authorId, text, mentions,
+   likeCount, replyCount, likedByUserIds, reactionByUser, reactionCounts,
+   createdAt, updatedAt
+
+8. communities/{communityId}
+   id, name, slug, description, categoryId, categoryLabel, visibility,
+   imageAssetId, coverUrl, imageUrl, ownerId, memberCount, postCount,
+   rules, tags, recentActivityAt, createdAt
+
+9. community_members/{communityId}_{userId}
+   communityId, userId, role ("owner"|"moderator"|"member"), status ("member"|"pending"), joinedAt
+
+10. projects/{projectId}
+    id, title, summary, description, categoryId, categoryLabel, visibility, status,
+    technologyIds, technologies, coverAssetId, coverUrl, logoAssetId, logoUrl,
+    repositoryUrl, demoUrl, documentationUrl, ownerId, collaborationEnabled,
+    applicationsOpen, requiredRoles, allowedRoles, contributorCount, capacity,
+    followerCount, followerUserIds, createdAt, updatedAt
+
+11. project_members/{projectId}_{userId}
+    projectId, userId, role ("owner"|"admin"|"contributor"|"viewer"), joinedAt
+
+12. project_applications/{applicationId}
+    id, projectId, applicantUserId, role, introduction, contributionPlan, skills,
+    previousProjects, portfolioUrl, githubUrl, availability, message, decisionMessage,
+    status ("pending"|"accepted"|"declined"|"withdrawn"), workspaceAccessGranted,
+    createdAt, updatedAt
+
+13. project_invitations/{invitationId}
+    id, projectId, invitedUserId, invitedByUserId, role, message, status, createdAt
+
+14. project_discussions/{discussionId}
+    id, projectId, authorId, text, type ("progress"|"question"|"announcement"),
+    imageAssetIds, images, commentCount, reactionByUser, reactionCounts, createdAt
+
+15. project_resources/{resourceId}
+    id, projectId, title, url, description, type, createdByUserId, createdAt
+
+16. conversations/{conversationId}
+    id, participantIds, status ("active"|"request_pending"), requestedByUserId,
+    lastMessageText, lastMessageAt, unreadCountsByUser, hiddenForUserIds,
+    typingByUser, createdAt
+
+17. messages/{messageId}
+    id, conversationId, senderId, text, imageAssetIds, attachments,
+    clientMessageId (unique per sender+conversation), deliveryStatus,
+    readByUserIds, reactionByUser, reactionCounts, createdAt, updatedAt
+
+18. notifications/{notificationId}
+    id, recipientUserId, type, title, body, actorId, target ({ type, id, routeHint }),
+    readAt, createdAt
+
+19. notification_preferences/{userId}
+    pushEnabled, inAppEnabled, emailEnabled, categories, quietHours, messagePreview, updatedAt
+
+20. devices/{deviceId}
+    deviceId, userId, platform ("android"), provider ("fcm"), token, appVersion,
+    locale, timezone, active, lastSeenAt, createdAt
+
+21. ai_conversations/{conversationId}, ai_messages/{messageId}, ai_usage/{userId}_{yyyyMMdd}
+    ai_conversations: id, userId, title, messageCount, lastMessagePreview, createdAt, updatedAt
+    ai_messages: id, conversationId, userId, role, content, feedback, feedbackReason, context, createdAt
+    ai_usage: usedRequests, dailyLimit, inputTokens, outputTokens, resetAt
+
+22. support_contributions/{contributionId}, supporters/{userId}
+    support_contributions: id, userId, status, amountMinor, currency ("ZMW"), displayAmount,
+      anonymous, displaySupporterBadge, returnContext, idempotencyKey, providerReference,
+      receiptUrl, paymentInstructions, expiresAt, createdAt, updatedAt
+    supporters: userId, publicName, anonymous, displaySupporterBadge, supporterSince, updatedAt
+
+23. reports/{reportId}
+    id, reporterUserId, targetType, targetId, reason, details, status, createdAt
+
+24. catalogs/* & legal_documents/*
+    Seeded/read-only documents served via /catalog/* and /legal/documents.
+
+================================================================================
+5. CLIENT-SIDE RULES THAT THE SERVER MUST RESPECT
+================================================================================
+1. Single Reaction Per User: Store `reactionByUser[uid] = emoji` and recompute
+   `reactionCounts`; never stack multiple emojis from the same user.
+2. Hidden Creator Mentions (`@lghp`, `@luizgenz`, `@techgu`): Strictly client-side
+   display transformation (`TimeUtils.formatMentions`). Server must store and return
+   the exact raw text the user typed without creating synthetic accounts.
+3. Compact Counts (`1k`, `1.5k`, `1M`): Strictly client-side display formatting
+   (`TimeUtils.formatCompactNumber`). Server/Firestore MUST store/return exact raw integers.
+4. Firebase UID Identity: Always key accounts, profiles, posts, messages, devices,
+   and permissions by `decoded.uid`, never by mutable email or username strings.
+================================================================================

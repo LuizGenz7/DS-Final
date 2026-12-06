@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">DevSphere</string>
+    <string name="tagline">Build, connect, and ship together</string>
+    <string name="splash_status_label">CONNECTING WORKSPACE</string>
+    <string name="offline_banner">Offline · showing saved content</string>
+    <string name="retry">Retry</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="back">Back</string>
+    <string name="close">Close</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_communities">Communities</string>
+    <string name="nav_create">Create</string>
+    <string name="nav_messages">Messages</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Auth -->
+    <string name="sign_in">Sign in</string>
+    <string name="create_account">Create account</string>
+    <string name="email_label">Email address</string>
+    <string name="password_label">Password</string>
+    <string name="display_name_label">Display name</string>
+    <string name="username_label">Username</string>
+    <string name="forgot_password">Forgot password?</string>
+    <string name="explore_public_feed">Explore public feed</string>
+
+    <!-- Assistant -->
+    <string name="assistant_title">DevSphere AI</string>
+    <string name="assistant_offline_hint">Connect to the internet to ask DevSphere AI.</string>
+
+    <!-- Support -->
+    <string name="support_title">Support DevSphere</string>
+    <string name="support_voluntary_note">Contributions are strictly voluntary and help fund hosting, database, AI, and push infrastructure. They never buy ranking, influence, or project privileges.</string>
+</resources>

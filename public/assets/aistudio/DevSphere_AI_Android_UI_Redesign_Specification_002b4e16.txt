@@ -1,0 +1,442 @@
+DEVSPHERE AI — ANDROID APP ASSISTANT UI REDESIGN SPECIFICATION Version:
+1.0 Purpose: Upgrade the existing DevSphere AI assistant screen inside
+the existing DevSphere Android application. Scope: UI/UX redesign and
+front-end interaction specification. This is an extension of the
+existing app, not a new application.
+
+============================================================ 1. PRODUCT
+DIRECTION ============================================================
+
+Transform the current Gemini assistant experience into DevSphere AI: a
+polished, premium-feeling coding and technology workspace for
+developers.
+
+The experience should immediately communicate: - Programming and
+software engineering - Modern developer tools and AI-assisted coding -
+Technical clarity and productivity - A welcoming starting point for
+beginners and experienced developers - A focused workspace rather than a
+generic chatbot
+
+The interface must feel modern, confident, clean, and professional. Use
+a developer-inspired visual language without making the screen cluttered
+or overly futuristic.
+
+Keep the existing app navigation, authentication, API integration,
+conversation storage, and other DevSphere features working. Do not
+rebuild the whole Android application.
+
+Product identity: Name: DevSphere AI Tagline: Your coding and technology
+partner Primary purpose: Help users plan, write, understand, debug,
+review, and improve software.
+
+============================================================ 2. VISUAL
+DESIGN SYSTEM
+============================================================
+
+Design direction: - Dark-first developer workspace, with support for the
+app’s light theme if the existing app supports themes. - Deep
+navy/charcoal surfaces rather than pure black. - Subtle blue, violet,
+and cyan accents. - High contrast for readable code and normal text. -
+Rounded cards and controls with consistent corner radii. - Restrained
+gradients used only for key highlights, not every card. - Clear spacing
+and strong visual hierarchy. - Smooth but restrained transitions and
+loading states.
+
+Suggested palette (adapt to the existing DevSphere design tokens): -
+Main background: #0B1020 - Elevated surface: #121A2B - Secondary
+surface: #192438 - Primary accent: #4F8CFF - Secondary accent: #8B5CF6 -
+Cyan accent: #22D3EE - Main text: #F4F7FB - Secondary text: #A8B3C7 -
+Muted text: #73819A - Success: #22C55E - Warning: #F59E0B - Error:
+#EF4444 - Borders: low-contrast blue-grey
+
+Typography: - Use the existing app font where possible. - Use clear,
+modern sans-serif typography for UI. - Use a monospaced font for code
+blocks, file paths, terminal commands, and technical identifiers. -
+Avoid tiny text. Maintain accessible contrast and touch target sizes.
+
+Do not use excessive neon, animated backgrounds, decorative circuit
+patterns, or unnecessary glassmorphism. The design must remain readable
+and performant on ordinary Android phones.
+
+============================================================ 3. AI HOME
+/ EMPTY STATE
+============================================================
+
+When the user opens DevSphere AI and has not started a conversation,
+show a designed AI home screen instead of a blank chat.
+
+Header: - DevSphere AI logo/icon using a code or terminal-inspired
+symbol. - Title: “DevSphere AI” - Subtitle: “Your coding and technology
+partner” - Optional model label showing the configured Gemini model in a
+subtle badge. - New chat action. - Conversation history action.
+
+Hero section: - Main heading: “What are we building today?” - Supporting
+text: “Write code, solve bugs, design systems, and explore technology
+with your AI development partner.” - A subtle abstract developer-themed
+visual or simple native illustration using code brackets, terminal
+prompt, connected nodes, or a small AI spark. Do not make the hero image
+dominate the screen.
+
+Main prompt composer: - Large rounded input surface. - Placeholder: “Ask
+a coding or technology question…” - Attachment button for supported
+project files, screenshots, or code files. - Optional mode selector. -
+Send button with clear enabled/disabled states. - Multi-line input that
+expands as the user types. - Respect Android keyboard insets and keep
+the send action visible.
+
+============================================================ 4. STARTER
+PROMPT TEMPLATES
+============================================================
+
+Starter templates are a core part of the empty state. Display them as
+attractive, tappable cards or compact tiles. Use icons and short
+descriptions. Cards should populate the composer with the selected
+prompt; they should not send automatically unless the user explicitly
+taps a separate quick-run action.
+
+Recommended layout: - A “Start with a template” heading. - Category
+chips or tabs: Build, Debug, Review, Architecture, Learn. - A responsive
+grid or horizontal card row depending on screen width. - Show a curated
+selection first; allow “View all templates”.
+
+TEMPLATE 1 — BUILD AN APP FEATURE Category: Build Title: Build an app
+feature Description: Turn an idea into a working implementation. Icon:
+smartphone / code Prompt: “Help me build this app feature. First explain
+the implementation plan, then list the files to create or edit, provide
+complete code, identify dependencies and configuration, and finish with
+testing steps.”
+
+TEMPLATE 2 — DEBUG AN ERROR Category: Debug Title: Fix an error
+Description: Find the root cause and fix it. Icon: bug Prompt: “Help me
+debug this error. Explain what is causing it, identify the likely file
+or component involved, provide the corrected code, and show me how to
+verify the fix.”
+
+TEMPLATE 3 — REVIEW MY CODE Category: Review Title: Review my code
+Description: Find bugs, risks, and improvements. Icon: shield-check
+Prompt: “Review the code I provide for correctness, security,
+performance, readability, and maintainability. List findings by
+severity, explain their impact, and provide concrete fixes.”
+
+TEMPLATE 4 — DESIGN A SYSTEM Category: Architecture Title: Design a
+system Description: Plan a scalable app or backend. Icon: network
+Prompt: “Help me design the architecture for this application. Cover the
+frontend, backend, APIs, database structure, authentication, security,
+integrations, deployment, scalability, and testing. Explain important
+trade-offs.”
+
+TEMPLATE 5 — BUILD AN API Category: Build Title: Create an API
+Description: Design endpoints and server logic. Icon: route Prompt:
+“Help me design and implement this API. Define endpoints, HTTP methods,
+request and response examples, validation, authentication,
+authorization, error handling, database operations, and tests.”
+
+TEMPLATE 6 — DESIGN A DATABASE Category: Architecture Title: Design a
+database Description: Structure data for reliable queries. Icon:
+database Prompt: “Help me design the database for this feature. Identify
+entities and relationships, propose collections or tables, fields,
+indexes, validation rules, access patterns, and migration
+considerations.”
+
+TEMPLATE 7 — LEARN A PROGRAMMING LANGUAGE Category: Learn Title: Learn
+programming Description: Understand concepts through examples. Icon:
+graduation-cap Prompt: “Teach me this programming language or concept
+step by step. Start with the fundamentals, show clear examples, explain
+common mistakes, and give me a small practical exercise.”
+
+TEMPLATE 8 — EXPLAIN CODE Category: Learn Title: Explain this code
+Description: Understand what code does and why. Icon: book-open Prompt:
+“Explain this code step by step. Describe the purpose of each important
+section, how the components interact, what data flows through it, and
+any potential issues.”
+
+TEMPLATE 9 — IMPROVE PERFORMANCE Category: Review Title: Optimize
+performance Description: Find bottlenecks and improve speed. Icon: gauge
+Prompt: “Analyze this implementation for performance bottlenecks.
+Explain what is inefficient, prioritize improvements by impact, provide
+optimized code where appropriate, and describe how to measure the
+results.”
+
+TEMPLATE 10 — SECURE MY APPLICATION Category: Review Title: Security
+check Description: Identify security weaknesses. Icon: lock Prompt:
+“Review this application or code for security weaknesses. Check
+authentication, authorization, input validation, data exposure, secrets
+handling, dependencies, file uploads, and abuse protection. Prioritize
+findings and provide safe remediation steps.”
+
+TEMPLATE 11 — ANDROID DEVELOPMENT Category: Build Title: Android
+development Description: Build with Kotlin and Android tools. Icon:
+smartphone Prompt: “Help me implement this Android feature using the
+project’s existing architecture and conventions. Include Kotlin code,
+required files, Gradle dependencies, permissions if needed, lifecycle
+considerations, and testing instructions.”
+
+TEMPLATE 12 — DEPLOY MY PROJECT Category: Build Title: Deploy a project
+Description: Prepare and release an application. Icon: cloud-upload
+Prompt: “Help me prepare this project for deployment. Review environment
+variables, build configuration, database migrations, security, hosting
+requirements, logging, monitoring, rollback strategy, and production
+verification.”
+
+Template behaviour: - Tapping a template fills the composer with its
+prompt. - User can edit the prompt before sending. - Preserve the
+selected template category as optional request metadata if the API
+supports it. - Do not send a prompt just because a card was opened. -
+Track template usage only if privacy and analytics policies permit it.
+
+============================================================ 5.
+ASSISTANT MODES
+============================================================
+
+Provide a compact mode selector near the composer or in a clearly
+accessible toolbar.
+
+Modes: 1. Ask — General software and technology questions. 2. Code —
+Generate or modify implementation code. 3. Debug — Diagnose errors and
+propose verified fixes. 4. Review — Review code for quality,
+correctness, and security. 5. Architecture — Design application and
+backend systems. 6. Learn — Teach programming concepts progressively. 7.
+Explain — Explain existing code or technical concepts.
+
+Each mode should have: - A clear label. - A small icon. - A one-line
+explanation in the selection sheet. - A visible selected state. - An
+accessible default mode (Ask).
+
+Use the existing API mode values where available: chat, code, debug,
+review, architecture, learn, explain. Do not invent incompatible backend
+mode values.
+
+============================================================ 6. ACTIVE
+CHAT EXPERIENCE
+============================================================
+
+Once a conversation starts, transition into a focused chat workspace.
+
+Top app bar: - Back or navigation control consistent with the existing
+app. - DevSphere AI identity. - Conversation title, generated from the
+first user request or editable if supported. - New chat action. -
+Overflow menu with rename, clear conversation, and delete conversation
+actions as supported by existing APIs.
+
+Message layout: - Clearly distinguish user and assistant messages. - Use
+readable message widths and spacing. - Support Markdown headings,
+paragraphs, lists, tables, inline code, and fenced code. - Preserve code
+formatting and line breaks. - Avoid rendering raw Markdown syntax when a
+proper renderer is available. - Show timestamps subtly if the existing
+product uses them. - Provide copy action for assistant messages. -
+Provide regenerate action only if supported by the backend. - Provide
+helpful/unhelpful feedback actions only if supported by the backend. -
+Do not show fake tool execution or pretend that code has been run.
+
+Assistant response presentation: - Use readable text blocks. - Render
+code in dedicated code cards. - Show language label when identifiable. -
+Include copy-code button. - Include horizontal scrolling for long code
+lines or a well-designed wrapping option. - Preserve indentation and
+tabs. - Use syntax highlighting where a maintained Android-compatible
+library is available. - Provide a “Copy” action and optional “Select
+code” action. - For long answers, use clear section hierarchy.
+
+Code block example layout: - Language badge at top-left. - Copy
+icon/button at top-right. - Monospaced code area. - Optional file path
+label above the code. - Optional line numbers if they remain readable on
+small devices. - Do not place the entire code response inside one
+oversized bubble if it contains multiple files.
+
+For multi-file responses: - Render each file in its own code card. -
+Display the file path clearly. - Add a copy action per file. - Keep
+explanatory text between files. - Do not merge separate files into a
+single code block.
+
+============================================================ 7. COMPOSER
+AND ATTACHMENTS
+============================================================
+
+Composer should remain accessible at the bottom of the chat.
+
+Requirements: - Multi-line text input. - Send button. - Attachment
+action. - Selected mode indicator. - Clear disabled state for empty
+input. - Sending state to prevent accidental duplicate submissions. -
+Keyboard-aware layout. - Support multiline code pasted by the user. - Do
+not silently truncate user code.
+
+Attachment UI: - Show selected file name and type before sending. -
+Allow removing an attachment before submission. - Show
+upload/progress/error state when uploads are supported. - Enforce the
+backend’s actual file-size and type limits. - Clearly explain
+unsupported file types. - Never claim that a file was analyzed if it was
+not successfully uploaded and passed to the assistant.
+
+Potential supported inputs, subject to existing backend capabilities: -
+.kt, .java, .py, .js, .ts, .tsx, .jsx - .html, .css, .json, .xml, .yaml,
+.yml - .php, .go, .rs, .cpp, .c, .h - .sql, .md, .txt, .log - ZIP
+project archives if server-side archive processing and security checks
+are implemented. - Screenshots of errors or UI when image analysis is
+supported.
+
+============================================================ 8.
+CONVERSATION HISTORY
+============================================================
+
+Create a polished conversation history screen or side sheet.
+
+Requirements: - Recent conversations grouped by date. - Search
+conversations if supported. - Conversation title and short preview. -
+Last updated time. - Open conversation. - Rename conversation if
+supported. - Delete conversation with confirmation. - Empty history
+state with a “Start coding” action. - Loading skeleton and error/retry
+state. - Use the authenticated user’s own conversation records only.
+
+Do not expose other users’ conversations. Follow server authorization;
+do not rely on client-side filtering alone.
+
+============================================================ 9. LOADING,
+ERROR, AND EMPTY STATES
+============================================================
+
+Loading: - Show a subtle assistant typing/loading indicator. - Use a
+short status such as “Thinking through your code…” or “Preparing an
+answer…” - Do not animate fake terminal commands or fabricated progress
+percentages. - Keep the user able to cancel if cancellation is
+supported.
+
+Network failure: - Show a clear message and retry action. - Preserve the
+unsent user message. - Avoid duplicate message submission on retry.
+
+Quota reached: - Explain that the current AI usage limit has been
+reached. - Show reset information only when supplied by the server. - Do
+not expose internal token accounting or provider secrets.
+
+Provider unavailable: - Say DevSphere AI is temporarily unavailable. -
+Offer retry. - Do not show raw Gemini API errors or credentials.
+
+Empty response: - Show a retry action and preserve the original prompt.
+
+============================================================ 10.
+RESPONSIVE AND ACCESSIBILITY REQUIREMENTS
+============================================================
+
+-   Support small Android phones, large phones, tablets, and different
+    display densities.
+-   Use responsive spacing and layouts.
+-   Starter templates may use a two-column grid on wide screens and a
+    single column or horizontal carousel on narrow screens.
+-   Maintain accessible touch targets (prefer at least 48dp).
+-   Support screen readers with meaningful labels.
+-   Do not rely on color alone to communicate state.
+-   Respect Android font scaling.
+-   Ensure code blocks can be read and copied on small screens.
+-   Handle portrait and landscape orientation.
+-   Avoid excessive nested scrolling.
+-   Keep the composer visible when the keyboard opens.
+
+============================================================ 11.
+NAVIGATION AND INTEGRATION
+============================================================
+
+This redesign must remain inside the existing DevSphere Android
+application.
+
+Keep: - Existing login and registration. - Existing authenticated API
+client. - Existing bearer-token handling. - Existing conversation
+identifiers and history. - Existing Gemini server-side integration. -
+Existing quota and usage handling. - Existing app navigation and theme
+infrastructure.
+
+Use the existing API contract. The server remains responsible for Gemini
+calls and secret management. Never place GEMINI_API_KEY or Firebase
+Admin credentials in the Android app.
+
+Expected integration behaviour: - Load assistant suggestions/templates
+from the existing suggestions endpoint when available. - Send user
+prompt, selected mode, and conversationId to the existing AI chat
+endpoint. - Reuse conversationId for follow-up messages. - Render
+returned assistant content. - Refresh history from the server. - Show
+quota information only from server responses. - Handle authentication
+expiry using the app’s established auth refresh flow.
+
+If the existing API does not support a UI feature, either implement the
+required server endpoint as a separately scoped change or hide the
+unsupported control. Do not add non-functional buttons.
+
+============================================================ 12.
+PERFORMANCE AND IMPLEMENTATION QUALITY
+============================================================
+
+-   Reuse existing app components and design tokens where sensible.
+-   Avoid introducing a large UI dependency for a small visual effect.
+-   Use lazy rendering for long conversation histories.
+-   Avoid re-rendering the entire chat for every streamed text fragment.
+-   Preserve scroll position when older messages load.
+-   Auto-scroll only when the user is already near the bottom; do not
+    forcibly interrupt someone reading older messages.
+-   Keep message state consistent during retries.
+-   Use stable IDs for list items.
+-   Handle configuration changes and process recreation according to
+    existing app architecture.
+-   Keep API calls out of UI rendering code.
+-   Follow the project’s current architecture (for example,
+    ViewModel/repository/state flow if already used).
+
+============================================================ 13.
+ACCEPTANCE CRITERIA
+============================================================
+
+The redesign is complete only when all of the following are true:
+
+1.  DevSphere AI has a distinct coding and technology identity.
+2.  The empty state has a polished hero area and starter templates.
+3.  All 12 starter templates display correctly.
+4.  Tapping a template fills the composer without automatically sending.
+5.  The seven assistant modes map to the existing backend values.
+6.  User and assistant messages are visually distinct.
+7.  Markdown renders correctly.
+8.  Code blocks preserve indentation and support copy.
+9.  Multi-file code responses are separated by file.
+10. Attachments show truthful upload and processing states.
+11. Conversation history loads only the signed-in user’s conversations.
+12. Network and provider errors preserve the user’s prompt.
+13. Daily quota messages use server-provided information.
+14. Keyboard opening does not hide the composer or send action.
+15. The interface works on small and large Android screens.
+16. Existing DevSphere authentication and non-AI features remain
+    unaffected.
+17. No Gemini or Firebase Admin secrets are included in the APK.
+18. No button is displayed unless its action is implemented.
+19. Loading states do not fabricate execution or progress.
+20. Android build, UI tests, API integration tests, and manual device
+    checks pass.
+
+============================================================ 14.
+DEVELOPER DELIVERY REQUIREMENTS
+============================================================
+
+Before coding: - Inspect the existing Android project and locate the
+current Gemini/AI assistant screens, navigation, state management, API
+service, models, and theme. - Identify reusable components and current
+API response structures. - Keep a list of files that will be modified. -
+Do not assume a framework or architecture that is not present in the
+project.
+
+During implementation: - Make changes within the existing application. -
+Preserve existing working features. - Use existing API models and
+endpoints where possible. - Keep UI state separate from networking and
+business logic. - Implement every visible action. - Add or update tests
+for template selection, mode selection, chat rendering, copy-code,
+history, loading, errors, and quota handling.
+
+At completion: - Provide a summary of modified files. - Explain any
+backend/API changes required. - List features implemented and any
+deferred features. - Run the Android project’s available build and test
+commands. - Report actual build/test results. Never claim tests passed
+if they were not run. - Provide screenshots of the redesigned AI home
+screen, active chat, code response, and conversation history where
+practical.
+
+FINAL PRODUCT EXPERIENCE When a developer opens DevSphere AI, the first
+impression should be: “This is where I come to build software.”
+
+The home screen should invite the user to start with a practical coding
+template, ask a technical question, debug an error, or design a system.
+The chat should feel like a professional developer workspace, with
+beautiful readable code, useful controls, and a smooth Android
+experience.

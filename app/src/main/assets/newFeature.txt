@@ -1,0 +1,57 @@
+# DevSphere Server Configuration & API Sync Specification
+# Tells the backend server to update its configuration and API contract for Android app updates.
+feature=all_enhancements_enabled_2026
+update_config=true
+server_sync=required
+min_android_version=1.1.0
+
+[uploads]
+# Support general media (images up to 8 MB, videos and documents up to 15 MB) alongside legacy /uploads/images/*
+sign_endpoint=/api/v1/uploads/media/sign
+complete_endpoint=/api/v1/uploads/media/complete
+fallback_sign_endpoint=/api/v1/uploads/images/sign
+fallback_complete_endpoint=/api/v1/uploads/images/complete
+max_image_bytes=8388608
+max_video_bytes=15728640
+max_document_bytes=15728640
+allowed_purposes=post_image,avatar,community_banner,project_cover,chat_image,chat_video,chat_document,project_document
+
+[messaging]
+# Support swipe-to-reply metadata and multi-type attachments in 1-on-1 & conversation messages
+send_endpoint=/api/v1/conversations/{conversationId}/messages
+accept_fields=text,imageAssetIds,attachmentAssetIds,attachments,replyToMessageId,replyToSenderName,replyToText,clientMessageId
+return_fields=id,conversationId,senderId,text,attachments,replyToMessageId,replyToSenderName,replyToText,reactions,deliveryStatus,readByRecipient,createdAt
+# Ensure conversation participant resolution returns peer user details (not only caller)
+include_all_participants_in_conversation=true
+
+[posts]
+# Ensure post owners can edit & delete posts and emoji reactions persist across refreshes
+edit_endpoint=PATCH /api/v1/posts/{postId}
+delete_endpoint=DELETE /api/v1/posts/{postId}
+reaction_endpoint=POST /api/v1/posts/{postId}/reactions
+reaction_return_summary=true
+reaction_response_fields=reactions[{emoji,count,reactedByMe}],updatedAt
+
+[deep_links]
+# Serve Android App Links verification so shared https://devsphereio.netlify.app/posts/{postId} URLs open the app
+assetlinks_path=/.well-known/assetlinks.json
+supported_paths=/posts/*,/p/*,/projects/*,/communities/*,/profiles/*,/u/*,/conversations/*
+android_package=com.aistudio.devsphere.kxmpzq
+
+[projects]
+# Support document attachments in project updates, discussions, and resources (max 15 MB) and canonical category slugs
+list_endpoint=GET /api/v1/projects
+accepted_category_slugs=mobile-apps,web-apps,ai-ml,cloud-devops,devtools,open-source
+discussion_update_fields=text,imageAssetIds,attachmentAssetIds,type
+resource_document_fields=title,url,description,type,attachmentAssetId,fileName,mimeType,sizeBytes
+
+[search]
+# Support filtered discovery & search queries by type
+search_endpoint=GET /api/v1/search
+accepted_types=developer,project,community,post
+
+[profiles]
+# Ensure developer profile responses include resolved technologies & specializations stack arrays
+profile_endpoints=/api/v1/profiles/me,/api/v1/profiles/{username}
+include_stack_fields=technologies,specializations,experienceLevel,links
+patch_profile_fields=displayName,bio,avatarAssetId,location,specializationIds,technologyIds,experienceLevel

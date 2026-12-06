@@ -1,0 +1,28 @@
+DEVSPHERE ANDROID CLIENT - NEW FEATURES & SERVER CONFIG UPDATE NOTICE
+================================================================================
+
+This file notifies backend and server administrators of new client-side features, capabilities, and update requirements implemented in the DevSphere Android application.
+
+1. REMOTE UPDATE & CONFIGURATION SYSTEM
+   - Endpoint: GET /app/config
+   - Client Requirements:
+     - Evaluates numeric `versionCode` vs `latestVersionCode` and `minimumSupportedVersionCode`.
+     - Supports forced updates when `forceUpdate = true` or installed version < minimum supported version.
+     - Performs background APK download, SHA-256 cryptographic verification against `apkSha256`, package ID verification (`com.example` / package consistency), and secure installation via `FileProvider`.
+
+2. MEDIA UPLOAD ENHANCEMENTS (IMAGES, VIDEOS & DOCUMENTS)
+   - Image uploads: Max size 8MB (MIME types: image/jpeg, image/png, image/webp).
+   - Video & Document attachments: Max size 15MB (MIME types: video/mp4, video/mkv, application/pdf, application/zip, text/plain, etc.).
+   - Upload flow uses Cloudinary signed proxy (`POST /uploads/images/sign` or multi-media endpoint) and `POST /uploads/images/complete`.
+
+3. MESSAGING & CONVERSATIONS
+   - Support for deleting conversations (`DELETE /conversations/{conversationId}`) and deleting individual messages (`DELETE /messages/{messageId}`).
+   - Swipe to reply and UI message reply quote bubble rendering.
+   - Message info screens displaying the correct peer participant's profile image.
+
+4. SOCIAL FEED, POSTS & PROFILE STACKS
+   - Owner controls for editing (`PATCH /posts/{postId}`) and deleting (`DELETE /posts/{postId}`) posts.
+   - Non-negative invariant enforcement for follower/following/likes counts (never drops below 0).
+   - Profile stack section displaying developer technology tags.
+   - App icon placement preceding app name on home screen title bar.
+   - Deep link handling (`https://devsphereio.netlify.app/...)` to open the installed app automatically via App Links / Custom Scheme.

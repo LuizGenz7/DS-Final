@@ -1,0 +1,69 @@
+DEVSPHERE MEDIA API & FILE UPLOAD SPECIFICATION (SERVER UPDATE GUIDE)
+================================================================================
+
+This document specifies the updated server endpoints and contract requirements for handling image, video, and document attachments in the DevSphere Android client.
+
+1. SIZE LIMITS & VALIDATION RULES
+   - Images (JPEG, PNG, WEBP): Maximum 8MB per file.
+   - Videos (MP4, MKV) & Documents (PDF, ZIP, TXT, DOCX): Maximum 15MB per file.
+   - Server must validate content-length headers and multipart boundaries accordingly.
+
+2. ENDPOINT CONTRACTS
+   - POST /uploads/images/sign (or general media sign)
+     Request Body:
+     {
+       "filename": String,
+       "mimeType": String,
+       "folder": String ("posts", "messages", "projects", "profiles", "communities")
+     }
+     Response:
+     {
+       "success": true,
+       "data": {
+         "signature": String,
+         "timestamp": Long,
+         "apiKey": String,
+         "cloudName": String,
+         "uploadUrl": String,
+         "publicId": String
+       }
+     }
+
+   - POST /uploads/images/complete (or media complete)
+     Request Body:
+     {
+       "publicId": String,
+       "secureUrl": String,
+       "format": String,
+       "bytes": Long,
+       "resourceType": String ("image" | "video" | "raw")
+     }
+     Response:
+     {
+       "success": true,
+       "data": {
+         "url": String,
+         "assetId": String
+       }
+     }
+
+3. CHAT MESSAGING ATTACHMENTS
+   - POST /conversations/{conversationId}/messages
+     Request Body:
+     {
+       "text": String?,
+       "attachmentUrl": String?,
+       "attachmentType": String? ("image" | "video" | "document"),
+       "replyToMessageId": String?
+     }
+
+4. PROJECT & COMMUNITY POST ATTACHMENTS
+   - POST /posts
+     Request Body:
+     {
+       "text": String,
+       "visibility": String,
+       "communityId": String?,
+       "attachmentUrls": [String],
+       "attachmentTypes": [String]
+     }

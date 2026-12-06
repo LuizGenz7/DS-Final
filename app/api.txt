@@ -1,0 +1,363 @@
+DEVSPHERE MASTER API & FIRESTORE SPECIFICATION
+Base URL: https://devsphereio.netlify.app
+Authentication: Firebase ID Token (`Authorization: Bearer <FIREBASE_ID_TOKEN>`) verified via Firebase Admin SDK
+Standard Response Envelope:
+{
+  "success": true,
+  "data": { ... },
+  "error": null
+}
+
+================================================================================
+1. SYSTEM & CATALOGUES
+================================================================================
+- GET /health
+  Returns system health status.
+- GET /app/config
+  Returns client feature flags and minimum supported versions.
+- GET /app/bootstrap
+  Returns initial user bootstrap payload and session status.
+- GET /catalog/specializations
+  Returns list of developer specializations.
+- GET /catalog/technologies?specializationId=X&q=Y&cursor=Z&limit=50
+  Returns filterable technologies catalogue.
+- GET /catalog/interests
+  Returns list of developer interests/topics.
+- GET /catalog/experience-levels
+  Returns experience levels (Junior, Mid, Senior, Lead, Founder).
+- GET /catalog/project-categories
+  Returns project category IDs and labels.
+- GET /catalog/contributor-roles
+  Returns contributor roles (Android, Backend, UI/UX, AI, DevOps, QA).
+- GET /catalog/achievement-definitions
+  Returns achievement badges.
+- GET /legal/documents
+  Returns terms of service and privacy policy versions.
+
+================================================================================
+2. AUTHENTICATION & SESSIONS (FIREBASE AUTH + BACKEND SYNC)
+================================================================================
+- POST /auth/register (Requires Bearer Firebase ID Token)
+  Body: { firebaseUid, displayName, username, email }
+  Returns: { userId, firebaseUid, email, username, emailVerificationRequired, verificationSent, user }
+- POST /auth/login (Requires Bearer Firebase ID Token)
+  Body: { firebaseUid, email, device }
+  Returns: { user }
+- POST /auth/logout (Requires Bearer Firebase ID Token)
+  Body: { deviceId }
+- POST /auth/logout-all (Requires Bearer Firebase ID Token)
+  Revokes Firebase refresh tokens via Firebase Admin SDK and clears device sessions.
+- GET /auth/sessions
+  Returns active devices & sessions.
+- DELETE /auth/sessions/{sessionId}
+- GET /auth/me
+  Returns authenticated account metadata.
+(Email verification & password reset are handled directly via Firebase Authentication Android SDK.)
+
+================================================================================
+3. ONBOARDING
+================================================================================
+- GET /onboarding
+- PUT /onboarding/specializations
+  Body: { specializations: [String] }
+- PUT /onboarding/technologies
+  Body: { technologies: [String], customTechnologies: [String] }
+- PUT /onboarding/experience
+  Body: { experienceLevel: String }
+- PUT /onboarding/interests
+  Body: { interests: [String] }
+- PUT /onboarding/goals
+  Body: { goals: [String] }
+- PUT /onboarding/identity
+  Body: { bio: String, countryCode: String, city: String, githubUrl: String, portfolioUrl: String }
+- POST /onboarding/complete
+
+================================================================================
+4. PROFILES & RELATIONSHIPS
+================================================================================
+- GET /profiles/me
+- GET /profiles/{username}
+- PATCH /profiles/me
+  Body: { displayName, bio, publicLocation, experienceLevel, avatarUrl }
+- PUT /profiles/me/privacy
+  Body: { privateAccount: Boolean, showOnlineStatus: Boolean }
+- PUT /profiles/me/links
+  Body: { githubUrl, linkedinUrl, portfolioUrl, twitterUrl }
+- GET /profiles/{username}/posts?cursor=X&limit=20
+- GET /profiles/{username}/projects?type=created|collaborating&cursor=X&limit=20
+- GET /profiles/{username}/followers?cursor=X&limit=20
+- GET /profiles/{username}/following?cursor=X&limit=20
+- POST /profiles/{userId}/follow
+- DELETE /profiles/{userId}/follow
+- GET /profiles/me/follow-requests?cursor=X&limit=20
+- POST /profiles/me/follow-requests/{requestId}/accept
+- POST /profiles/me/follow-requests/{requestId}/decline
+- POST /users/{userId}/block
+- DELETE /users/{userId}/block
+- POST /users/{userId}/report
+  Body: { reason, details }
+
+================================================================================
+5. SOCIAL FEED, POSTS, COMMENTS & REACTIONS
+================================================================================
+- GET /feed?type=personalized|following|chronological&topic=X&cursor=Y&limit=20
+- GET /posts/{postId}
+- POST /posts
+  Body: { text, visibility, communityId, attachmentUrls: [String] }
+  Header: Idempotency-Key
+- PATCH /posts/{postId}
+  Body: { text }
+- DELETE /posts/{postId}
+- POST /posts/{postId}/like
+- DELETE /posts/{postId}/like
+- POST /posts/{postId}/bookmark
+- DELETE /posts/{postId}/bookmark
+- POST /posts/{postId}/repost
+- DELETE /posts/{postId}/repost
+- POST /posts/{postId}/reactions
+  Body: { emoji: String }
+- GET /posts/{postId}/comments?cursor=X&limit=20
+- POST /posts/{postId}/comments
+  Body: { text }
+- PATCH /comments/{commentId}
+  Body: { text }
+- DELETE /comments/{commentId}
+- POST /comments/{commentId}/replies
+  Body: { text }
+- POST /comments/{commentId}/like
+- DELETE /comments/{commentId}/like
+- POST /comments/{commentId}/reactions
+  Body: { emoji: String }
+- GET /posts/me/bookmarks?cursor=X&limit=20
+- GET /posts/me/reposts?cursor=X&limit=20
+
+================================================================================
+6. MEDIA UPLOADS (CLOUDINARY SIGNED PROXY)
+================================================================================
+- POST /uploads/images/sign
+  Body: { filename, mimeType, folder }
+  Returns: { signature, timestamp, apiKey, cloudName, uploadUrl }
+- POST /uploads/images/complete
+  Body: { publicId, secureUrl, format, bytes }
+- DELETE /uploads/images/{assetId}
+
+================================================================================
+7. COMMUNITIES
+================================================================================
+- GET /communities?filter=recommended|popular|new|joined&query=X&category=Y&visibility=Z&cursor=A&limit=20
+- GET /communities/{communityId}
+- GET /communities/{communityId}/members?cursor=X&limit=20
+- GET /communities/{communityId}/posts?cursor=X&limit=20
+- POST /communities
+  Body: { name, slug, description, categoryId, visibility, rules: [String], imageUrl }
+- PATCH /communities/{communityId}
+  Body: { name, description, visibility, rules }
+- DELETE /communities/{communityId}
+- POST /communities/{communityId}/join
+- DELETE /communities/{communityId}/membership
+- POST /communities/{communityId}/join-requests/{requestId}/approve
+- POST /communities/{communityId}/join-requests/{requestId}/decline
+- POST /communities/{communityId}/posts
+  Body: { text, attachmentUrls }
+- DELETE /communities/{communityId}/posts/{postId}
+- POST /communities/{communityId}/members/{userId}/role
+  Body: { role: moderator|member }
+- DELETE /communities/{communityId}/members/{userId}
+- POST /communities/{communityId}/report
+  Body: { reason, details }
+
+================================================================================
+8. PROJECTS & WORKSPACE COLLABORATION
+================================================================================
+- GET /projects?query=X&category=Y&technology=Z&openToContributors=true&status=S&filter=F&cursor=C&limit=20
+- GET /projects/{projectId}
+- GET /projects/{projectId}/activity?cursor=X&limit=20
+- GET /projects/{projectId}/discussions?cursor=X&limit=20
+- GET /projects/{projectId}/members?cursor=X&limit=20
+- POST /projects
+  Body: { title, summary, description, categoryId, visibility, status, technologyIds: [String], requiredRoles: [String], capacity, collaborationEnabled, repositoryUrl, demoUrl, coverUrl }
+- PATCH /projects/{projectId}
+- DELETE /projects/{projectId}
+- POST /projects/{projectId}/follow
+- DELETE /projects/{projectId}/follow
+- POST /projects/{projectId}/applications
+  Body: { requestedRole, coverMessage }
+- GET /projects/{projectId}/applications?status=pending|approved|rejected&cursor=X&limit=20
+- GET /project-applications/me?status=S&cursor=X&limit=20
+- POST /project-applications/{applicationId}/decision
+  Body: { decision: approved|rejected, feedback }
+- DELETE /project-applications/{applicationId}
+- POST /projects/{projectId}/invitations
+  Body: { recipientUserId, role }
+- POST /project-invitations/{invitationId}/accept
+- POST /project-invitations/{invitationId}/decline
+- PATCH /projects/{projectId}/members/{userId}/role
+  Body: { role }
+- DELETE /projects/{projectId}/members/{userId}
+- POST /projects/{projectId}/leave
+- POST /projects/{projectId}/transfer-ownership
+  Body: { newOwnerId }
+- POST /projects/{projectId}/discussions
+  Body: { title, content, type: discussion|update }
+- POST /projects/{projectId}/discussions/{discussionId}/comments
+  Body: { text }
+- POST /projects/{projectId}/discussions/{discussionId}/reactions
+  Body: { emoji: String }
+- POST /projects/{projectId}/updates
+  Body: { title, content }
+- POST /projects/{projectId}/resources
+  Body: { title, url, type }
+- DELETE /project-resources/{resourceId}
+- PATCH /projects/{projectId}/settings
+  Body: { visibility, status, collaborationEnabled, requiredRoles }
+
+================================================================================
+9. MESSAGING & DIRECT CHATS
+================================================================================
+- GET /conversations?cursor=X&limit=20
+- POST /conversations
+  Body: { recipientUserId, initialMessage }
+- GET /conversations/{conversationId}
+- GET /conversations/{conversationId}/messages?before=X&cursor=Y&limit=30
+- POST /conversations/{conversationId}/messages
+  Body: { text, attachmentUrl }
+- DELETE /messages/{messageId}
+- POST /messages/{messageId}/reactions
+  Body: { emoji: String }
+- POST /conversations/{conversationId}/read
+- POST /conversations/{conversationId}/typing
+- DELETE /conversations/{conversationId}/typing
+- DELETE /conversations/{conversationId}
+- POST /conversations/{conversationId}/report
+  Body: { reason, details }
+- GET /message-requests?cursor=X&limit=20
+- POST /message-requests/{requestId}/accept
+- POST /message-requests/{requestId}/decline
+- POST /message-requests/{requestId}/block
+
+================================================================================
+10. NOTIFICATIONS & FCM PUSH DEVICES
+================================================================================
+- GET /notifications?cursor=X&limit=20&unreadOnly=true
+- GET /notifications/unread-count
+- POST /notifications/{notificationId}/read
+- POST /notifications/read-all
+- DELETE /notifications/{notificationId}
+- GET /notification-preferences
+- PUT /notification-preferences
+  Body: { pushEnabled, inAppEnabled, quietHours: { enabled, start, end }, messagePreview }
+- POST /devices/push-tokens
+  Body: { token, platform: "android" }
+- PATCH /devices/{deviceId}
+  Body: { active: Boolean }
+- DELETE /devices/{deviceId}
+- POST /devices/push-token/refresh
+  Body: { oldToken, newToken }
+
+================================================================================
+11. SEARCH, DISCOVERY & RECOMMENDATIONS
+================================================================================
+- GET /search?q=X&type=developer|project|community|post&cursor=Y&limit=20
+- GET /discover/developers?cursor=X&limit=20
+- GET /discover/projects?cursor=X&limit=20
+- GET /discover/communities?cursor=X&limit=20
+- GET /discover/topics?cursor=X&limit=20
+- GET /recommendations?type=feed&cursor=X&limit=20
+- POST /recommendations/feedback
+  Body: { contentType, contentId, feedback: "hide"|"more" }
+- POST /recommendations/reset
+
+================================================================================
+12. GEMINI DEV ASSISTANT
+================================================================================
+- POST /ai/conversations
+  Body: { title }
+- GET /ai/conversations?cursor=X&limit=20
+- GET /ai/conversations/{conversationId}
+- PATCH /ai/conversations/{conversationId}
+  Body: { title }
+- DELETE /ai/conversations/{conversationId}
+- GET /ai/conversations/{conversationId}/messages?cursor=X&limit=50
+- POST /ai/chat
+  Body: { conversationId, prompt, mode: "code"|"architect"|"debug"|"review" }
+  (Supports SSE streaming / ResponseBody)
+- POST /ai/messages/{messageId}/feedback
+  Body: { helpful: Boolean }
+- POST /ai/messages/{messageId}/regenerate
+- GET /ai/usage
+  Returns token usage and quota limits.
+- GET /ai/suggestions
+  Returns starter prompts.
+
+================================================================================
+13. SUPPORT / LIPILA PAYMENTS
+================================================================================
+- GET /support
+  Returns config, enabled status, and presets (ZMW minor units).
+- GET /support/contributions/me?cursor=X&limit=20
+- POST /support/contributions
+  Header: Idempotency-Key
+  Body: { amountMinor: Long, currency: "ZMW", anonymous: Boolean, displaySupporterBadge: Boolean }
+  Returns: { id, status, checkoutUrl, instructionsText, providerReference, receiptUrl }
+- GET /support/contributions/{contributionId}
+- GET /support/contributions/{contributionId}/status
+- GET /support/receipts/{contributionId}
+- GET /supporters?cursor=X&limit=20
+- GET /supporters/me
+- PUT /supporters/me/preferences
+  Body: { anonymous: Boolean, displayBadge: Boolean }
+
+================================================================================
+14. FIRESTORE DATABASE SCHEMA & COLLECTIONS SPECIFICATION
+================================================================================
+- accounts (Collection)
+  Document ID: userId (Firebase Auth UID)
+  Fields: email, username, displayName, avatarUrl, createdAt, updatedAt, onboardingCompleted, privateAccount, verified
+
+- profiles (Collection)
+  Document ID: userId
+  Fields: userId, username, displayName, avatarUrl, bio, experienceLevel, specializationsJson, technologiesJson, linksJson, followersCount, followingCount, projectsCount, postsCount, supporterBadge, privacyJson
+
+- posts (Collection)
+  Document ID: postId
+  Fields: id, authorId, text, visibility, communityId, attachmentUrlsJson, likesCount, commentsCount, repostsCount, bookmarksCount, reactionsJson, createdAt, updatedAt
+
+- comments (Collection)
+  Document ID: commentId
+  Fields: id, postId, authorId, parentCommentId, text, likesCount, reactionsJson, createdAt
+
+- communities (Collection)
+  Document ID: communityId
+  Fields: id, name, slug, description, categoryId, visibility, rulesJson, imageUrl, memberCount, ownerId, createdAt
+
+- community_members (Collection)
+  Document ID: membershipId ({communityId}_{userId})
+  Fields: communityId, userId, role, status (member/pending/owner), joinedAt
+
+- projects (Collection)
+  Document ID: projectId
+  Fields: id, title, summary, description, categoryId, visibility, status, technologyIdsJson, requiredRolesJson, capacity, collaborationEnabled, repositoryUrl, demoUrl, coverUrl, ownerId, createdAt
+
+- project_applications (Collection)
+  Document ID: applicationId
+  Fields: id, projectId, applicantUserId, requestedRole, coverMessage, status (pending/approved/rejected), createdAt
+
+- project_discussions (Collection)
+  Document ID: discussionId
+  Fields: id, projectId, authorId, title, content, type (discussion/update), commentsCount, reactionsJson, createdAt
+
+- conversations (Collection)
+  Document ID: conversationId
+  Fields: id, participantIdsJson, lastMessageText, lastMessageAt, unreadCountsJson, createdAt
+
+- messages (Collection)
+  Document ID: messageId
+  Fields: id, conversationId, senderId, text, attachmentUrl, reactionsJson, readByJson, createdAt
+
+- notifications (Collection)
+  Document ID: notificationId
+  Fields: id, recipientUserId, actorUserId, actorAvatarUrl, title, body, deepLink, readAt, createdAt
+
+- support_contributions (Collection)
+  Document ID: contributionId
+  Fields: id, userId, amountMinor, currency, status, providerReference, checkoutUrl, receiptUrl, createdAt

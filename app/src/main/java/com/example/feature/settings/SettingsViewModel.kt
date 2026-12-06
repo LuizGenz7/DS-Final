@@ -1,0 +1,160 @@
+package com.example.feature.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.common.AppResult
+import com.example.core.common.ThemeMode
+import com.example.core.datastore.PreferencesRepository
+import com.example.core.datastore.UserSettings
+import com.example.core.network.LegalDocumentDto
+import com.example.core.network.SessionInfoDto
+import com.example.core.sync.OutboxManager
+import com.example.feature.auth.AuthRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class SettingsUiState(
+  val loadingSessions: Boolean = false,
+  val sessions: List<SessionInfoDto> = emptyList(),
+  val loadingLegal: Boolean = false,
+  val legalDocuments: List<LegalDocumentDto> = emptyList(),
+  val loggingOut: Boolean = false,
+  val errorMessage: String? = null,
+)
+
+class SettingsViewModel(
+  private val settingsRepository: SettingsRepository,
+  private val preferencesRepository: PreferencesRepository,
+  private val authRepository: AuthRepository,
+  private val outboxManager: OutboxManager,
+) : ViewModel() {
+
+  private val _uiState = MutableStateFlow(SettingsUiState())
+  val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+  val userSettings: StateFlow<UserSettings> = preferencesRepository.settings
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+  val pendingOutboxCount: StateFlow<Int> = outboxManager.observePendingCount()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+  fun setThemeMode(mode: ThemeMode) {
+    viewModelScope.launch { preferencesRepository.setThemeMode(mode) }
+  }
+
+  fun setReduceTransparency(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setReduceTransparency(enabled) }
+  }
+
+  fun setReduceMotion(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setReduceMotion(enabled) }
+  }
+
+  fun setDataSaver(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setDataSaver(enabled) }
+  }
+
+  fun syncPendingNow(onNotice: (String) -> Unit) {
+    outboxManager.scheduleSync()
+    onNotice("Background sync triggered")
+  }
+
+  fun clearCachedContent(onNotice: (String) -> Unit) {
+    viewModelScope.launch {
+      settingsRepository.clearCachedContentSafely()
+      onNotice("Cached feeds & media cleared safely")
+    }
+  }
+
+  fun loadSessions() {
+    if (!authRepository.hasActiveSession()) {
+      _uiState.update { it.copy(loadingSessions = false) }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(loadingSessions = true, errorMessage = null) }
+      try {
+        when (val res = authRepository.listSessions()) {
+          is AppResult.Success -> _uiState.update { it.copy(loadingSessions = false, sessions = res.data) }
+          is AppResult.Error -> _uiState.update { it.copy(loadingSessions = false, errorMessage = res.message) }
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        _uiState.update { it.copy(loadingSessions = false, errorMessage = t.localizedMessage ?: "Failed to load sessions.") }
+      } finally {
+        _uiState.update { it.copy(loadingSessions = false) }
+      }
+    }
+  }
+
+  fun revokeSession(sessionId: String, onNotice: (String) -> Unit) {
+    viewModelScope.launch {
+      when (val res = authRepository.revokeSession(sessionId)) {
+        is AppResult.Success -> {
+          _uiState.update { it.copy(sessions = it.sessions.filterNot { s -> s.id == sessionId }) }
+          onNotice("Session revoked")
+        }
+        is AppResult.Error -> onNotice(res.message)
+      }
+    }
+  }
+
+  fun logout(onSignedOut: () -> Unit) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(loggingOut = true) }
+      try {
+        authRepository.logout()
+        onSignedOut()
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Throwable) {
+        onSignedOut()
+      } finally {
+        _uiState.update { it.copy(loggingOut = false) }
+      }
+    }
+  }
+
+  fun logoutAll(onSignedOut: () -> Unit, onNotice: (String) -> Unit) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(loggingOut = true) }
+      try {
+        val res = authRepository.logoutAll()
+        if (res is AppResult.Error) onNotice(res.message)
+        onSignedOut()
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        onNotice(t.localizedMessage ?: "Sign out completed locally.")
+        onSignedOut()
+      } finally {
+        _uiState.update { it.copy(loggingOut = false) }
+      }
+    }
+  }
+
+  fun loadLegalDocuments() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(loadingLegal = true, errorMessage = null) }
+      try {
+        when (val res = settingsRepository.getLegalDocuments()) {
+          is AppResult.Success -> _uiState.update { it.copy(loadingLegal = false, legalDocuments = res.data) }
+          is AppResult.Error -> _uiState.update { it.copy(loadingLegal = false, errorMessage = res.message) }
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        _uiState.update { it.copy(loadingLegal = false, errorMessage = t.localizedMessage ?: "Failed to load legal documents.") }
+      } finally {
+        _uiState.update { it.copy(loadingLegal = false) }
+      }
+    }
+  }
+}

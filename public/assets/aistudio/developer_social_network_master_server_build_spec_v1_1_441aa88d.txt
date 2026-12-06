@@ -1,0 +1,552 @@
+DEVELOPER SOCIAL NETWORK MASTER SERVER BUILD SPECIFICATION Version 1.1.0
+| Next.js 16 + Turbopack | Server-only architecture
+
+1.  PROJECT OBJECTIVE Build a production-grade backend server for a
+    developer social network. The Android application is the primary
+    end-user client and communicates exclusively with the Next.js server
+    through versioned HTTPS APIs. Next.js owns all business logic and
+    trusted provider access. A web-based admin dashboard may be
+    included, but do not build a separate public social web client
+    unless separately approved.
+
+The target is complete documented API coverage, secure behavior,
+reliable event processing and fully tested user journeys. No engineering
+team can truthfully guarantee that a production service will never fail.
+The build must instead detect, contain, retry and recover from failures.
+
+2.  APPROVED PRODUCT SCOPE Include:
+
+-   Email/password registration, login, verification and password
+    recovery.
+-   Developer onboarding, profiles, skills, specializations and
+    interests.
+-   Personalized, following and chronological feeds.
+-   Text/photo posts, likes, comments, replies, reposts, bookmarks,
+    hashtags and mentions.
+-   Followers/following, private profiles, follow requests, blocks and
+    reports.
+-   Public/private/hidden communities, memberships, invitations and
+    moderation.
+-   Project showcases and public/private collaboration projects.
+-   Contribution applications, owner review, invitations, teams, roles,
+    discussions, updates and resources.
+-   Direct messages, message requests, read receipts and push
+    notifications.
+-   Search, discovery and recommendations.
+-   Gemini Dev Assistant and usage tracking.
+-   Voluntary Support the App payments through Lipila.
+-   In-app notifications, push notifications, device lifecycle and
+    notification preferences.
+-   Admin dashboard, moderation, finance, system settings and audit
+    logs. Exclude jobs, recruitment, freelance marketplace, live
+    streaming, video publishing, arbitrary file sharing and code
+    hosting.
+
+3.  ARCHITECTURE AND TRUST BOUNDARIES Android -> HTTPS REST/SSE ->
+    Next.js 16 server -> service layer -> repositories ->
+    Firestore/Firebase Auth/provider adapters. Next.js server
+    integrations: Firebase Admin/Auth, Firestore, Cloudinary, Gemini,
+    Lipila, Firebase Cloud Messaging, email provider, durable queue/job
+    provider, monitoring. Android must not connect directly to Firestore
+    or use Firebase Admin credentials. Android may use Firebase client
+    SDK only for FCM token acquisition and platform notification
+    handling, and any App Check/client attestation if selected; all
+    business data still travels through the API. All secrets remain in
+    server environment/secret manager. Never ship Gemini, Lipila,
+    Cloudinary API secret, Firebase service account or FCM service
+    credentials in APK.
+
+4.  TECHNICAL STACK
+
+-   Next.js 16 App Router, TypeScript strict, Turbopack for
+    development/build workflow.
+-   Node.js runtime for routes requiring Firebase Admin, provider SDKs,
+    crypto, webhooks or streaming; do not force Edge runtime where
+    unsupported.
+-   Zod for runtime validation.
+-   Firebase Admin SDK for Firestore and trusted auth
+    verification/session operations.
+-   Firebase Authentication email/password for identity.
+-   Cloudinary signed image uploads.
+-   Gemini server-side integration.
+-   Lipila server-side payments.
+-   Firebase Cloud Messaging for Android push.
+-   Durable background queue compatible with hosting provider.
+-   OpenAPI 3.1 as the authoritative API schema.
+-   Vitest for unit/integration tests; Playwright for admin UI/E2E if
+    dashboard included; API contract tests; load/security tests.
+-   Structured JSON logging, error monitoring and metrics. Choose a
+    hosting platform only after verifying persistent/serverless runtime
+    behavior, webhooks, SSE, cron, durable jobs, cache invalidation,
+    secret management, regions and cost. Do not use static export.
+
+5.  APPLICATION STRUCTURE Recommended: src/ app/api/v1/… app/admin/…
+    lib/config/ lib/http/ lib/auth/ lib/security/ lib/validation/
+    lib/observability/ modules/ auth/ onboarding/ profiles/ social/
+    uploads/ communities/ projects/ messaging/ notifications/ devices/
+    search/ recommendations/ ai/ support/ payments/ admin/ moderation/
+    integrations/ firebase/ cloudinary/ gemini/ lipila/ fcm/ email/
+    search/ jobs/ queues/ repositories/ services/ schemas/ types/ tests/
+    openapi/ Route handlers should be thin: parse request, authenticate,
+    validate, call service, serialize response. Business rules belong in
+    services. Data access belongs in repositories. External providers
+    are isolated behind adapters.
+
+6.  API IMPLEMENTATION RULES Use the separate COMPLETE SERVER API
+    CONTRACT TXT as the endpoint inventory and response contract.
+    Implement every endpoint in that file or explicitly mark it deferred
+    and remove it from Android release scope. Never silently omit
+    routes.
+
+-   Prefix all mobile APIs with /api/v1.
+-   Standard success/error envelopes and request IDs.
+-   Zod request and response validation.
+-   Cursor pagination with maximum page sizes.
+-   Explicit auth and permission middleware.
+-   Strict content-type/body-size enforcement.
+-   Idempotency keys for payment creation and sensitive state
+    transitions.
+-   Consistent status codes and error codes.
+-   OpenAPI route coverage check in CI.
+-   No undocumented mobile-facing endpoint.
+-   Every API route has unit/integration/authorization tests.
+
+7.  AUTHENTICATION AND ACCOUNT SECURITY Implement email/password only.
+    No Google/Apple/social sign-in in this release.
+
+-   Registration and normalized unique email/username.
+-   Password policy and secure credential handling through Firebase
+    Auth.
+-   Email verification, resend throttling, forgot/reset.
+-   Mobile bearer access token and rotating refresh token lifecycle.
+-   Refresh token family rotation and reuse detection.
+-   Server-side revocation, logout current/all sessions, device/session
+    inventory.
+-   Access token short lifetime; refresh token stored securely on
+    Android using platform secure storage.
+-   Do not assume browser HttpOnly cookies work as Android native auth.
+-   Verify Firebase ID tokens or the chosen secure session credential on
+    every protected request.
+-   Enforce disabled/suspended/restricted account states.
+-   Protect auth endpoints against brute force, credential stuffing,
+    enumeration and abuse.
+-   Require recent authentication for password changes, session
+    revocation, ownership transfer and high-risk admin actions.
+-   Never log credentials, bearer tokens, refresh tokens, reset tokens
+    or FCM tokens.
+
+8.  AUTHORIZATION AND PRIVACY Create centralized authorization policies
+    for:
+
+-   Public/optional/authenticated user.
+-   Own resource.
+-   Community member/moderator/owner.
+-   Project viewer/contributor/admin/owner.
+-   Conversation participant.
+-   Platform moderator/admin/finance admin/operations admin. Verify
+    permissions in server services, not only UI. Never trust
+    client-supplied user IDs, roles, owners, statuses or permissions.
+    Apply blocks and privacy rules to search, feeds, profiles,
+    communities, projects, messages, notifications, counts and
+    recommendation candidates. Private and hidden communities/projects
+    must not leak via query, caches, counts, search index or
+    notifications. Use least privilege for admin roles and audit every
+    sensitive action.
+
+9.  FIRESTORE DATA MODEL Design and document all collections, field
+    types, indexes, references, ownership, retention and deletion
+    behavior before route implementation. Suggested domains:
+    users/{userId} user_private/{userId} user_sessions/{sessionId}
+    user_devices/{deviceId} user_privacy/{userId}
+    user_followers/{relationshipId} user_blocks/{relationshipId}
+    onboarding/{userId} posts/{postId} post_likes/{reactionId}
+    post_bookmarks/{bookmarkId} post_reposts/{repostId}
+    comments/{commentId} communities/{communityId}
+    community_members/{membershipId} community_join_requests/{requestId}
+    community_posts/{postId} projects/{projectId}
+    project_members/{membershipId} project_applications/{applicationId}
+    project_invitations/{invitationId}
+    project_discussions/{discussionId} project_comments/{commentId}
+    project_updates/{updateId} project_resources/{resourceId}
+    conversations/{conversationId}
+    conversation_participants/{participantId} messages/{messageId}
+    message_requests/{requestId} notifications/{notificationId}
+    notification_preferences/{userId} notification_outbox/{eventId}
+    push_deliveries/{deliveryId} ai_conversations/{conversationId}
+    ai_messages/{messageId} ai_usage/{usageId}
+    support_contributions/{contributionId} payment_events/{eventId}
+    payment_reconciliation/{recordId} uploads/{assetId}
+    reports/{reportId} moderation_actions/{actionId}
+    admin_roles/{userId} audit_logs/{logId} catalogues/{catalogueId}
+    platform_settings/{settingId} background_jobs/{jobId}
+    idempotency_records/{key} This is a logical inventory, not a final
+    physical schema. Choose collection nesting/partitioning based on
+    query patterns. Avoid unbounded arrays, hot documents and unbounded
+    counters. Use transactions/batched writes and sharded counters where
+    needed. Document every required composite index. Use stable opaque
+    IDs. Store private user fields separately from public profile data.
+
+10. FIRESTORE DATA AND QUERY RULES
+
+-   Server Admin SDK bypasses Firestore client security rules; therefore
+    server authorization is mandatory.
+-   Do not expose Admin SDK access to Android.
+-   Firestore rules should deny direct client access to server-owned
+    business collections unless a narrowly scoped client feature is
+    explicitly approved.
+-   Validate all writes at server boundary.
+-   Use transaction for membership/application state, payment state,
+    counters where necessary and idempotency.
+-   Use server timestamps.
+-   Design indexes from actual query patterns.
+-   Avoid N+1 reads; batch fetch and denormalize safe public display
+    fields.
+-   Keep private data out of public documents.
+-   Use TTL only for explicitly expiring records; do not use TTL as the
+    only authorization mechanism.
+-   Provide backup, restore and migration procedures.
+-   Implement account deletion/export policy consistent with applicable
+    law and provider requirements.
+
+11. PUSH NOTIFICATIONS — REQUIRED END-TO-END FEATURE Push is not
+    optional. Build the complete system, not just an in-app
+    notifications collection.
+
+11.1 Android responsibilities - Integrate Firebase Messaging SDK and
+register app with the correct Firebase project. - Request Android 13+
+POST_NOTIFICATIONS runtime permission at an appropriate moment. - Create
+notification channels (messages, social activity, projects, communities,
+system/security). - Acquire FCM registration token. - Send token to POST
+/api/v1/devices/push-tokens after authenticated login. - Refresh token
+using Firebase token refresh callback and call token refresh API. -
+Re-register after login/account switch/reinstall as appropriate. -
+Unregister/detach on logout according to multi-account device policy. -
+Handle foreground messages, background delivery and notification tap. -
+Route taps to exact target screen using validated deep-link type and
+resource ID. - Fetch current notification/conversation/project state
+after tap; do not trust stale payload data. - Prevent duplicate
+navigation and duplicate local notification display. - Show unread badge
+counts using server API. - Handle permission denied, token unavailable,
+network loss and app upgrade. - Never include Firebase service
+credentials in Android.
+
+11.2 Server responsibilities - Store multiple active device tokens per
+user, keyed by device/install. - Bind token to authenticated user; never
+trust supplied userId. - Token upsert and refresh; deactivate old tokens
+when provider reports invalid/unregistered. - Keep raw tokens out of
+logs and admin UI. - Maintain per-user notification preferences, quiet
+hours, locale and privacy preview settings. - Create durable in-app
+notification before sending push. - Use transactional outbox: business
+event + notification/outbox record are committed reliably; worker sends
+asynchronously. - FCM sender uses server credentials, batches
+appropriately and processes per-token results. - Retry transient errors
+with exponential backoff and jitter; do not retry permanent
+invalid-token errors. - Deduplicate by eventId and notificationId. - Use
+collapse keys/grouping for repetitive social activity. - Track queued,
+sent-to-provider, failed, retrying and expired states. Provider
+acceptance is not proof of device display or user read. - Provide queue
+depth, delivery failure and token health metrics. - Push payload
+includes notificationId, event type, target type/id, deepLink,
+schemaVersion and minimal safe text. - Do not expose full private
+message text by default. - Respect notification preferences, privacy,
+blocks, quiet hours and spam throttling. - Durable in-app notification
+history is source of truth; app syncs it when opened even if push was
+missed.
+
+11.3 Required push event triggers - New direct message. - New message
+request. - New follower. - Follow request received and accepted. - Post
+like (aggregate/reduce spam). - Post comment and reply. - Mention in
+post, comment, project discussion or update. - Community invitation. -
+Community join request and decision. - Opted-in community activity. -
+Project contribution application to owner/admin. - Application accepted
+or declined to applicant. - Project invitation. - Project
+update/discussion for relevant opted-in members. - Project role change,
+removal, owner transfer or project status change. - Support contribution
+payment success/failure/cancellation/refund. - Security events: new
+login, password/email change, session revocation. - Achievement
+earned. - Moderation decision/account restriction where appropriate. -
+Platform announcement to authorized audience. For each event define
+recipient resolver, preference category, deduplication key, payload,
+deep link, aggregation window, retry policy and tests.
+
+11.4 Notification API requirements Implement all notification and device
+routes from API contract: GET notifications, unread-count, mark one
+read, read-all, delete, get/update preferences,
+register/update/refresh/unregister device token, test push for
+staging/admin, admin campaign create/preview/send/cancel/delivery
+report, operational queue and push metrics. Notification campaigns
+require permission, audience validation, preview, scheduling, rate caps,
+approval policy and audit log. Ordinary users cannot choose arbitrary
+FCM topics or broadcast.
+
+11.5 Push reliability tests Test token registration, token refresh,
+multi-device delivery, logout/account switch, invalid token cleanup,
+transient FCM outage, duplicate outbox event, retry, notification
+preference off, quiet hours, block/privacy, Android
+foreground/background/terminated behavior, notification tap deep links,
+Android 13+ permission denied, app reinstall and unread sync recovery.
+Do not claim push works until a real Android device receives test
+notifications from staging and all relevant flows pass.
+
+12. NOTIFICATION EVENT ARCHITECTURE Use an outbox and queue: A. Domain
+    service commits business record and outbox event. B. Worker claims
+    event with lease/lock. C. Notification processor resolves recipients
+    and permissions. D. Create per-recipient durable notification record
+    with deterministic idempotency key. E. Apply preferences, quiet
+    hours, block and aggregation rules. F. Send FCM to active device
+    tokens. G. Store per-token result and retry transient failures. H.
+    Mark event complete only when all required delivery work is resolved
+    or dead-lettered. I. Admin can inspect/retry dead-letter items. Do
+    not send push inside the critical HTTP request. Do not rely on an
+    unawaited Promise or request lifecycle for delivery. Use queue
+    provider or durable database-backed job worker with leases, retries
+    and dead-letter queue.
+
+13. BACKGROUND JOBS Implement durable workers for:
+
+-   Notification outbox and FCM delivery.
+-   Email verification/password reset.
+-   Scheduled notification campaigns.
+-   Community/project digest.
+-   Gemini recommendations and profile/feed candidate refresh.
+-   Search indexing and reconciliation.
+-   Payment webhook processing and reconciliation.
+-   Expired pending payment cleanup.
+-   Upload orphan cleanup.
+-   Achievement calculation.
+-   Moderation automation where approved.
+-   Data retention and account deletion. Every job requires unique ID,
+    status, attempt count, nextRunAt, lease, timeout, idempotency key,
+    error classification, dead-letter state, metrics and admin retry
+    controls. Jobs must survive deployment/restart. Do not rely on
+    Next.js request timers or in-memory scheduling.
+
+14. CLOUDINARY UPLOADS
+
+-   Server creates signed upload parameters after auth, purpose, MIME,
+    size and rate validation.
+-   Android uploads directly to Cloudinary using signed parameters.
+-   Server verifies provider response/asset identity on completion.
+-   Allow image formats only; inspect actual MIME and dimensions, strip
+    unsafe metadata where appropriate, limit bytes/dimensions, moderate
+    content and generate responsive derivatives.
+-   Restrict transformations and delivery types.
+-   Store asset owner, purpose, provider public ID, secure URL, status
+    and references.
+-   Cleanup orphan uploads and safely delete unreferenced assets.
+-   Never accept arbitrary URL as proof of upload.
+
+15. GEMINI AI
+
+-   Server-only Gemini integration; key in secret manager.
+-   Separate Dev Assistant conversations from direct messages.
+-   Per-user quotas, model allowlist, token caps, request size limits,
+    concurrency caps and cost budgets.
+-   Stream responses through authenticated SSE where hosting supports
+    it.
+-   Persist user/assistant messages safely; handle cancellation, partial
+    response and provider timeout.
+-   Redact sensitive secrets from prompts/logs.
+-   Moderate abuse and provide feedback.
+-   Recommendation pipeline should use onboarding, declared
+    skills/interests and permitted public/accessible interactions only.
+-   Never use private messages or unauthorized private projects/groups
+    for personalization.
+-   Candidate retrieval first; deterministic ranking and selective AI
+    reranking; cache results and refresh asynchronously.
+-   Chronological feed option, hide topic, not interested and reset
+    personalization.
+-   AI must not independently publish, DM, accept applications, change
+    roles, make payments or perform account actions.
+
+16. LIPILA PAYMENTS
+
+-   Verify current official Lipila API docs and sandbox before coding.
+-   Store credentials only server-side.
+-   Create pending contribution with Idempotency-Key and
+    server-calculated amount/currency.
+-   Initiate provider transaction and return provider instructions.
+-   Verify callback signature, timestamp, replay protection and provider
+    transaction identity.
+-   If provider supports status query, independently verify final
+    status.
+-   Process webhook idempotently and record immutable payment event.
+-   Mark successful only after verified provider evidence.
+-   Reconcile pending/stale records using durable jobs.
+-   Support pending, processing, successful, failed, cancelled, refunded
+    states.
+-   Receipts only after verified success.
+-   Handle provider timeout without creating duplicate payment.
+-   Admin refunds only if provider supports them and must be
+    provider-confirmed.
+-   Test sandbox success, decline, cancellation, timeout, duplicate
+    callback, forged callback, delayed callback, reconciliation and
+    refund.
+-   Contributions are voluntary; do not sell influence, ranking, project
+    privileges or access.
+
+17. SEARCH AND DISCOVERY Start with Firestore-supported queries only if
+    they meet search requirements. Define exact need for typo tolerance,
+    facets, relevance, scale and indexing latency before choosing
+    Algolia or another provider. Search index must contain only eligible
+    public content. Private/hidden content must be filtered at server
+    and never exposed through index. Build durable indexing outbox,
+    retries, deletion sync, full reindex and reconciliation. Search
+    provider failure must not break core social operations.
+
+18. 30-DAY CACHE POLICY Use 30-day caching only for stable public
+    catalogues and definitions: specializations, technology catalogue,
+    interests, experience levels, project categories, contributor roles,
+    achievement definitions, legal metadata and public static config.
+    Dynamic public profiles/projects/communities/trending use short TTL
+    or explicit tags/versioning. Never shared-cache authentication,
+    private profiles, messages, private communities/projects, user
+    notifications, personalized feeds, AI conversations, payment
+    records, admin APIs or permission decisions. Use correct
+    private/no-store response headers for sensitive API responses. Cache
+    invalidation must work across instances and deployment regions.
+    Cache is never authorization. Include tests proving private user A
+    data cannot appear for user B.
+
+19. RATE LIMITS AND ABUSE PROTECTION Define configurable per-route
+    limits and account/IP/device limits for auth, messages, comments,
+    follows, uploads, AI, search, applications, reports and push
+    registration. Add anti-spam cooldowns, mention caps, message request
+    controls, content length/size caps, duplicate request prevention,
+    block enforcement and moderation escalation. Use a shared
+    distributed rate-limit store, not process memory. Return 429 with
+    retry guidance.
+
+20. ADMIN DASHBOARD Secure admin app may be served by Next.js but must
+    use same service authorization. Role-based access: moderator,
+    support, finance, operations, catalogue manager, super admin.
+    Features:
+
+-   Overview and system health.
+-   User lookup, status and restrictions.
+-   Reports and moderation queue.
+-   Post/community/project moderation.
+-   Push campaigns, preview, audience and delivery analytics.
+-   Device token status without exposing token values.
+-   Payment and contribution ledger, reconciliation, receipts and
+    refunds.
+-   Gemini usage/cost/quota monitoring.
+-   Background job queue, dead-letter and retry.
+-   Catalogue/platform settings.
+-   Audit logs. Sensitive actions require reason, actor, timestamp,
+    before/after state, request ID and re-authentication where needed.
+
+21. OBSERVABILITY AND INCIDENT RESPONSE
+
+-   Structured JSON logs with requestId, route, status, latency and safe
+    actor ID.
+-   Never log passwords, tokens, message bodies, payment credentials or
+    private content.
+-   Metrics: request rate/error/latency, Firestore reads/writes, cache
+    hit/miss, queue depth/age, FCM success/failure, invalid tokens,
+    payment states, Gemini tokens/cost, upload errors.
+-   Error tracking with source maps protected.
+-   Alerts for elevated 5xx, provider outage, payment backlog,
+    notification backlog, job dead-letter growth, unusual auth failures
+    and cost spikes.
+-   Health vs readiness endpoints.
+-   Runbooks for Firestore outage, FCM outage, Gemini outage, Lipila
+    outage, Cloudinary outage, token compromise and bad deployment.
+-   Rollback and feature flags.
+-   Backups and restore drills.
+
+22. ENVIRONMENT CONFIGURATION Create validated environment schema and
+    fail startup if required production configuration is missing.
+    Example names (adapt to chosen hosting/provider): NODE_ENV
+    APP_BASE_URL API_BASE_URL ALLOWED_ORIGINS FIREBASE_PROJECT_ID
+    FIREBASE_CLIENT_EMAIL FIREBASE_PRIVATE_KEY or secret-manager
+    reference FIREBASE_WEB_API_KEY only if required by server Auth REST
+    flow FIREBASE_STORAGE_BUCKET if applicable FCM project
+    credentials/service identity CLOUDINARY_CLOUD_NAME
+    CLOUDINARY_API_KEY CLOUDINARY_API_SECRET GEMINI_API_KEY
+    LIPILA_BASE_URL LIPILA_API_KEY / client credentials as official docs
+    require LIPILA_WEBHOOK_SECRET EMAIL_PROVIDER credentials
+    QUEUE_PROVIDER credentials RATE_LIMIT_STORE credentials
+    ERROR_MONITORING_DSN ENCRYPTION_KEY references Never commit .env
+    files, service accounts, production secrets or real user data.
+    Provide .env.example with placeholders only. Separate
+    dev/staging/production Firebase projects and provider credentials
+    where practical.
+
+23. TESTING AND RELEASE GATES A. Static: typecheck, lint, dependency
+    audit, secret scan. B. Unit: services, validators, authorization
+    policies, state machines. C. Repository integration: Firestore
+    emulator or isolated test project. D. API contract: every OpenAPI
+    operation and response schema. E. Security: IDOR, role escalation,
+    auth bypass, injection, XSS in admin, CSRF where cookie sessions
+    used, SSRF, webhook forgery, replay, rate limit and private-data
+    leakage. F. Provider sandbox: Gemini, Cloudinary, Lipila, FCM,
+    email. G. E2E: register -> verify -> onboard -> profile -> post ->
+    follow -> comment -> notification; message request -> accept ->
+    message -> push; create project -> apply -> owner accepts ->
+    workspace update -> push; community create/join/post; support
+    contribution -> verified callback -> receipt; admin moderation and
+    campaign. H. Load: feed, search, messaging, notification fanout,
+    concurrent application and payment callbacks. I. Recovery: restart
+    during jobs, provider outage, duplicate webhook, queue backlog,
+    token rotation and cache invalidation. Release gate: 100% of
+    in-scope OpenAPI operations have implementation and passing required
+    tests; zero known critical/high security findings; all required
+    integrations tested in staging; push verified on physical Android
+    devices; backup restore tested; production readiness checks pass.
+    Track known limitations explicitly.
+
+24. BUILD PHASES Phase 0: Freeze product scope and decisions. Phase 1:
+    Produce OpenAPI 3.1, database schema/index matrix, permission
+    matrix, event catalogue, env schema and test matrix. Phase 2:
+    Initialize Next.js 16 server, config validation, logging, health,
+    error envelope, Zod, OpenAPI validation and CI. Phase 3: Firebase
+    Auth, sessions, user bootstrap, profiles and onboarding. Phase 4:
+    Social posts/feed/reactions/follows/blocks. Phase 5: Communities.
+    Phase 6: Projects/collaboration/applications/invitations/workspaces.
+    Phase 7: Messaging and message requests. Phase 8: Notification
+    outbox, FCM device lifecycle, push sender, preferences, deep-link
+    payloads, admin delivery monitoring. This phase must be integrated
+    with events from all earlier domains, not bolted on at the end.
+    Phase 9: Uploads, search and discovery. Phase 10: Gemini assistant
+    and recommendations. Phase 11: Lipila contributions and
+    reconciliation. Phase 12: Admin, moderation, audit, jobs and
+    monitoring. Phase 13: Full integration, security, load and
+    physical-device tests. Phase 14: Production deployment, staged
+    rollout and Android API integration.
+
+25. REQUIRED DELIVERABLES
+
+-   Working Next.js 16 server source.
+-   OpenAPI 3.1 specification covering every mobile endpoint.
+-   Generated endpoint coverage report.
+-   Firestore data dictionary and index definitions.
+-   Auth/session and authorization matrix.
+-   Notification event catalogue and push delivery runbook.
+-   Background job definitions and retry/dead-letter policy.
+-   Provider integration adapters and sandbox test evidence.
+-   Environment variable example and deployment instructions.
+-   Automated unit/integration/contract/security/E2E tests.
+-   Admin dashboard and audit trail.
+-   Monitoring dashboards and incident runbooks.
+-   Database backup/restore and migration documentation.
+-   Android API integration guide and deep-link/push payload schema.
+-   Release checklist and known-issues register.
+
+26. FINAL ENGINEERING DIRECTIVE Build the backend as one coherent
+    system, not a collection of disconnected API routes. Each feature
+    must define its data model, API contract, permissions, side effects,
+    notifications, background jobs, cache behavior, tests and admin
+    observability. Every user-visible event that warrants a notification
+    must create a durable in-app record and, where preferences and
+    platform permission allow, a push delivery. A successful API
+    response must mean the server accepted and persisted the operation
+    according to its documented contract. External push arrival cannot
+    be guaranteed by the server, so the app must always synchronize
+    notification state from the API.
+
+Do not connect the Android app to a route until the route is
+implemented, schema-validated, authorized, covered by tests and
+available in the deployed OpenAPI contract.
+
+END OF MASTER SERVER BUILD SPECIFICATION

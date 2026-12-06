@@ -1,0 +1,335 @@
+DevSphere Backend Media Upload, Messaging, Deep Links & Safety Contract
+=========================================================================
+Target Base URL: https://devsphereio.netlify.app/api/v1/
+Auth Header: Authorization: Bearer <firebase_id_token>
+Standard Response Envelope:
+  { "ok": true, "data": <payload> }
+(Note: The Android client also supports direct object/array responses, but { "ok": true, "data": ... } is preferred.)
+
+=========================================================================
+1. SIGNED MEDIA UPLOAD CONTRACT (IMAGES, VIDEOS, DOCUMENTS / ATTACHMENTS)
+=========================================================================
+
+Client-Enforced Upload Limits:
+- Chat images (purpose = "chat_image"): max 8 MB (8,388,608 bytes). Allowed MIME types: image/jpeg, image/png, image/webp, image/gif.
+- General images (purpose = "post", "avatar", "cover", "project", "community"): max 10 MB (10,485,760 bytes).
+- Videos (purpose = "chat_video"): max 15 MB (15,728,640 bytes). Allowed MIME types: video/* (e.g. video/mp4, video/quicktime, video/webm, video/x-matroska).
+- Documents / Files (purpose = "chat_document", "project_document"): max 15 MB (15,728,640 bytes). Any non-executable document/archive/text MIME (e.g. application/pdf, text/plain, text/markdown, application/json, text/csv, application/zip, .docx, .pptx, .xlsx, or application/octet-stream fallback).
+
+-------------------------------------------------------------------------
+Step 1A: Sign Upload
+-------------------------------------------------------------------------
+Endpoint:
+  POST /api/v1/uploads/media/sign
+  (Legacy fallback when HTTP 404/405/501: POST /api/v1/uploads/images/sign)
+
+What the Android app SENDS (JSON):
+{
+  "purpose": "chat_image | chat_video | chat_document | project_document | post | avatar | cover | project | community",
+  "contentType": "video/mp4",
+  "sizeBytes": 4218880,
+  "checksum": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "fileName": "demo_clip.mp4",
+  "resourceType": "image | video | raw"
+}
+
+Server Rules Required for Sign:
+1. Accept `resourceType`:
+   - "image" -> Cloudinary resource_type = "image" (uploadUrl = https://api.cloudinary.com/v1_1/<cloud>/image/upload)
+   - "video" -> Cloudinary resource_type = "video" (uploadUrl = https://api.cloudinary.com/v1_1/<cloud>/video/upload)
+   - "raw"   -> Cloudinary resource_type = "raw"   (uploadUrl = https://api.cloudinary.com/v1_1/<cloud>/raw/upload)
+   If `resourceType` is omitted, infer from `contentType` / `purpose`.
+2. Enforce `maxBytes` per purpose/resourceType:
+   - `chat_image`: 8,388,608 bytes (8 MB)
+   - `post` / `avatar` / `cover` / `project` / `community`: 10,485,760 bytes (10 MB)
+   - `chat_video` / `chat_document` / `project_document`: 15,728,640 bytes (15 MB)
+3. Include `resource_type` inside Cloudinary signed params ONLY if required by your signature generator, and return exact form fields inside `uploadFields`.
+
+What the Android app NEEDS TO RECEIVE (JSON inside `data`):
+{
+  "ok": true,
+  "data": {
+    "assetId": "asset_01J...",
+    "uploadUrl": "https://api.cloudinary.com/v1_1/<cloud>/<resource_type>/upload",
+    "uploadFields": {
+      "api_key": "...",
+      "timestamp": "1733400000",
+      "signature": "...",
+      "folder": "devsphere/chat_video",
+      "public_id": "asset_01J..."
+    },
+    "publicDeliveryUrl": "https://res.cloudinary.com/<cloud>/<resource_type>/upload/v.../asset_01J....mp4",
+    "expiresAt": "2026-12-05T13:15:00.000Z",
+    "maxBytes": 15728640
+  }
+}
+
+-------------------------------------------------------------------------
+Step 1B: Direct Provider Upload (App -> Cloudinary)
+-------------------------------------------------------------------------
+The Android app POSTs `multipart/form-data` to `uploadUrl`:
+- All key/value entries from `uploadFields`
+- Form part `file` with filename (`fileName`) and binary bytes (`contentType`)
+Cloudinary returns JSON containing `{ "public_id": "...", "secure_url": "https://..." }`.
+
+-------------------------------------------------------------------------
+Step 1C: Complete Upload
+-------------------------------------------------------------------------
+Endpoint:
+  POST /api/v1/uploads/media/complete
+  (Legacy fallback when HTTP 404/405/501: POST /api/v1/uploads/images/complete)
+
+What the Android app SENDS (JSON):
+{
+  "assetId": "asset_01J...",
+  "providerAssetId": "devsphere/chat_video/asset_01J...",
+  "secureUrl": "https://res.cloudinary.com/<cloud>/video/upload/v.../asset_01J....mp4"
+}
+
+What the Android app NEEDS TO RECEIVE (JSON inside `data`):
+{
+  "ok": true,
+  "data": {
+    "assetId": "asset_01J...",
+    "status": "ready",
+    "url": "https://res.cloudinary.com/<cloud>/video/upload/v.../asset_01J....mp4"
+  }
+}
+
+Server Persistence Note:
+Store `assetId`, `url`, `resourceType` ("image" | "video" | "raw"), `mediaType` ("image" | "video" | "document"), `mimeType`, `fileName`, and `sizeBytes` in the media asset record so message and project endpoints can resolve `imageAssetIds` and `attachmentAssetIds` cleanly.
+
+=========================================================================
+2. MESSAGING: MEDIA ATTACHMENTS, REPLIES & DELETE CONVERSATION
+=========================================================================
+
+-------------------------------------------------------------------------
+2A. Send Message (1-on-1 & Group Conversations)
+-------------------------------------------------------------------------
+Endpoint:
+  POST /api/v1/conversations/{conversationId}/messages
+
+What the Android app SENDS (JSON):
+{
+  "text": "Here is the build recording and architecture PDF",
+  "imageAssetIds": ["asset_img_1"],
+  "attachmentAssetIds": ["asset_vid_2", "asset_doc_3"],
+  "attachments": [
+    {
+      "id": "asset_img_1",
+      "url": "https://res.cloudinary.com/.../image/upload/.../photo.jpg",
+      "thumbnailUrl": null,
+      "width": null,
+      "height": null,
+      "altText": null,
+      "mimeType": "image/jpeg",
+      "fileName": "photo.jpg",
+      "sizeBytes": 1245120,
+      "mediaType": "image"
+    },
+    {
+      "id": "asset_vid_2",
+      "url": "https://res.cloudinary.com/.../video/upload/.../demo.mp4",
+      "mimeType": "video/mp4",
+      "fileName": "demo.mp4",
+      "sizeBytes": 6420100,
+      "mediaType": "video"
+    },
+    {
+      "id": "asset_doc_3",
+      "url": "https://res.cloudinary.com/.../raw/upload/.../spec.pdf",
+      "mimeType": "application/pdf",
+      "fileName": "spec.pdf",
+      "sizeBytes": 512000,
+      "mediaType": "document"
+    }
+  ],
+  "replyToMessageId": "msg_original_123",
+  "replyToSenderName": "Am Dev",
+  "replyToText": "Can you share the architecture spec?",
+  "clientMessageId": "a9c8e2b4-1234-4f88-9abc-1234567890ef"
+}
+
+What the Android app NEEDS TO RECEIVE (JSON inside `data`):
+{
+  "ok": true,
+  "data": {
+    "id": "msg_987",
+    "conversationId": "conv_123",
+    "senderId": "uid_sender",
+    "senderName": "Ada Lovelace",
+    "senderUsername": "ada",
+    "senderAvatarUrl": "https://...",
+    "text": "Here is the build recording and architecture PDF",
+    "attachments": [
+      {
+        "id": "asset_img_1",
+        "url": "https://res.cloudinary.com/.../photo.jpg",
+        "thumbnailUrl": "https://res.cloudinary.com/.../photo.jpg",
+        "mimeType": "image/jpeg",
+        "fileName": "photo.jpg",
+        "sizeBytes": 1245120,
+        "mediaType": "image"
+      },
+      {
+        "id": "asset_vid_2",
+        "url": "https://res.cloudinary.com/.../demo.mp4",
+        "mimeType": "video/mp4",
+        "fileName": "demo.mp4",
+        "sizeBytes": 6420100,
+        "mediaType": "video"
+      },
+      {
+        "id": "asset_doc_3",
+        "url": "https://res.cloudinary.com/.../spec.pdf",
+        "mimeType": "application/pdf",
+        "fileName": "spec.pdf",
+        "sizeBytes": 512000,
+        "mediaType": "document"
+      }
+    ],
+    "replyToMessageId": "msg_original_123",
+    "replyToSenderName": "Am Dev",
+    "replyToText": "Can you share the architecture spec?",
+    "clientMessageId": "a9c8e2b4-1234-4f88-9abc-1234567890ef",
+    "deliveryStatus": "sent",
+    "readByRecipient": false,
+    "reactions": [],
+    "createdAt": "2026-12-05T13:05:00.000Z"
+  }
+}
+
+Server Requirements for Messaging:
+1. Validate at least one of `text`, `imageAssetIds`, `attachmentAssetIds`, or `attachments` is non-empty (do NOT reject attachment-only messages where `text` is `""`).
+2. Persist `attachments` AND `replyToMessageId`, `replyToSenderName`, `replyToText`, and `clientMessageId` so both `POST .../messages` and `GET /api/v1/conversations/{conversationId}/messages` return them consistently.
+3. For conversation list/detail responses (`GET /api/v1/conversations`, `GET /api/v1/conversations/{id}`), always populate `participants` with both users' full profiles (`id`, `username`, `displayName`, `avatarUrl`, `online`) or set `participant` strictly to the OTHER user (never the authenticated caller).
+
+-------------------------------------------------------------------------
+2B. Delete Conversation
+-------------------------------------------------------------------------
+Endpoint:
+  DELETE /api/v1/conversations/{conversationId}
+
+What the Android app SENDS:
+  DELETE /api/v1/conversations/{conversationId} (no request body)
+
+What the Android app NEEDS TO RECEIVE:
+  HTTP 200 (or 204):
+  { "ok": true, "data": { "status": "deleted" } }
+
+Server Requirements:
+- Delete or archive the conversation for the caller so subsequent `GET /api/v1/conversations` calls do NOT return the deleted conversation.
+- Return HTTP 200/204 on success (or HTTP 404 if already deleted).
+
+=========================================================================
+3. PROJECTS: DOCUMENT RESOURCES, DISCUSSIONS & UPDATES
+=========================================================================
+
+-------------------------------------------------------------------------
+3A. Add Project Resource (Link or Uploaded Document up to 15 MB)
+-------------------------------------------------------------------------
+Endpoint:
+  POST /api/v1/projects/{projectId}/resources
+
+What the Android app SENDS (JSON):
+{
+  "title": "System Architecture PDF",
+  "url": "https://res.cloudinary.com/.../raw/upload/.../architecture.pdf",
+  "description": "Optional summary of this document",
+  "type": "document",
+  "attachmentAssetId": "asset_doc_3",
+  "fileName": "architecture.pdf",
+  "mimeType": "application/pdf",
+  "sizeBytes": 512000
+}
+
+What the Android app NEEDS TO RECEIVE (JSON inside `data`):
+{
+  "ok": true,
+  "data": {
+    "id": "res_123",
+    "title": "System Architecture PDF",
+    "url": "https://res.cloudinary.com/.../raw/upload/.../architecture.pdf",
+    "description": "Optional summary of this document",
+    "type": "document",
+    "addedBy": { "id": "...", "username": "...", "displayName": "...", "avatarUrl": "..." },
+    "createdAt": "2026-12-05T13:06:00.000Z"
+  }
+}
+
+-------------------------------------------------------------------------
+3B. Post Project Discussion or Update with Document Attachment
+-------------------------------------------------------------------------
+Endpoints:
+  POST /api/v1/projects/{projectId}/discussions
+  POST /api/v1/projects/{projectId}/updates
+
+What the Android app SENDS (JSON):
+{
+  "text": "Uploaded API v2 migration checklist",
+  "imageAssetIds": [],
+  "attachmentAssetIds": ["asset_doc_3"],
+  "type": "question | decision | announcement | blocker | progress | milestone | release"
+}
+
+What the Android app NEEDS TO RECEIVE (JSON inside `data`):
+{
+  "ok": true,
+  "data": {
+    "id": "disc_456",
+    "projectId": "proj_789",
+    "type": "progress",
+    "author": { "id": "...", "username": "...", "displayName": "...", "avatarUrl": "..." },
+    "text": "Uploaded API v2 migration checklist",
+    "attachments": [
+      {
+        "id": "asset_doc_3",
+        "url": "https://res.cloudinary.com/.../raw/upload/.../checklist.pdf",
+        "mimeType": "application/pdf",
+        "fileName": "checklist.pdf",
+        "sizeBytes": 245760,
+        "mediaType": "document"
+      }
+    ],
+    "reactions": [],
+    "commentCount": 0,
+    "createdAt": "2026-12-05T13:07:00.000Z"
+  }
+}
+
+=========================================================================
+4. NON-NEGATIVE COUNTS INVARIANT (>= 0)
+=========================================================================
+All numeric counters returned by the server MUST be clamped with Math.max(0, count) on write and read:
+- Profile `counts`: `followers`, `following`, `projects`, `posts`
+- Posts & comments: `likeCount`, `commentCount`, `repostCount`, `replyCount`, `reactions[].count`
+- Communities: `memberCount`, `postCount`
+- Projects: `contributorCount`, `followerCount`
+- Conversations & notifications: `unreadCount`
+
+Never persist or emit negative integers for any engagement, follower, member, or unread counter (especially during unlike/unfollow/unrepost transactions).
+
+=========================================================================
+5. ANDROID APP LINKS VERIFICATION (SHARE LINKS OPENING THE APP DIRECTLY)
+=========================================================================
+The Android app shares post URLs in the format:
+  https://devsphereio.netlify.app/posts/{postId}
+and declares `android:autoVerify="true"` for host `devsphereio.netlify.app` plus custom scheme `devsphere://`.
+
+To make Android open the installed DevSphere app automatically (instead of opening Chrome first) when a user taps a shared link, host the following static file on Netlify at:
+  https://devsphereio.netlify.app/.well-known/assetlinks.json
+with header `Content-Type: application/json`:
+
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.devsphere.kxmpzq",
+      "sha256_cert_fingerprints": [
+        "5C:58:21:77:9D:C4:FE:74:D4:79:02:E7:03:25:66:13:FD:7F:06:16:EB:81:8A:2F:21:B5:29:86:EB:BB:07:69",
+        "<ADD_PLAY_APP_SIGNING_OR_RELEASE_SHA256_FINGERPRINT_HERE>"
+      ]
+    }
+  }
+]

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DevSphere" parent="android:Theme.Material.NoActionBar" />
+
+    <style name="Theme.DevSphere.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#121C26</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_devsphere_mark</item>
+        <item name="postSplashScreenTheme">@style/Theme.DevSphere</item>
+    </style>
+</resources>

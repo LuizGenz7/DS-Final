@@ -1,0 +1,3 @@
+DEVSPHERE MEDIA API & FILE UPLOAD SPECIFICATION
+================================================================================
+See root /newMediaApiAndFeature.txt

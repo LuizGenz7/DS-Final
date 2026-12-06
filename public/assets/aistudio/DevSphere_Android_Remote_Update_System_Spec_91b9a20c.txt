@@ -1,0 +1,478 @@
+DEVSPHERE ANDROID APP
+REMOTE UPDATE CHECKING, BACKGROUND APK DOWNLOAD AND INSTALLATION
+ANDROID DEVELOPER IMPLEMENTATION SPECIFICATION
+
+Document purpose
+----------------
+This document instructs the Android application developer to implement a production-ready update-checking and APK download/install experience for the existing DevSphere Android app.
+
+This is an Android-app change only. The DevSphere server must separately implement and expose the app configuration endpoint described below. Do not assume that the endpoint or response fields are already implemented merely because the route is planned.
+
+Do not redesign unrelated screens or change existing app functionality. Integrate the update experience into the current app architecture and visual design. Preserve the existing package/application ID, Firebase configuration, signing identity, navigation, and established user experience.
+
+1. PRODUCT REQUIREMENTS AND EXPECTED BEHAVIOUR
+------------------------------------------------
+
+The Android app must check the DevSphere server for update policy and version information.
+
+Production endpoint:
+GET https://devsphereio.netlify.app/api/v1/app/config
+
+The endpoint is public and must not require a signed-in Firebase user. The Android client must use HTTPS.
+
+The app must support:
+A. No update available.
+B. Optional update available.
+C. Mandatory/forced update required.
+D. Update download in progress.
+E. Download completed and awaiting user installation.
+F. Download failure, interruption, retry and recovery.
+G. Server unavailable or invalid configuration.
+H. Update already downloaded, with the user choosing to install now or later.
+
+The server is the source of truth for update policy. Do not hardcode the current latest version, minimum supported version, download URL, release notes, checksum, or force-update decision in the Android app.
+
+2. SERVER API CONTRACT
+----------------------
+
+Call:
+GET https://devsphereio.netlify.app/api/v1/app/config
+
+Expected response contract (the server developer must implement and confirm the exact schema):
+
+{
+  "success": true,
+  "data": {
+    "latestVersionName": "1.2.0",
+    "latestVersionCode": 120,
+    "minimumSupportedVersionCode": 100,
+    "forceUpdate": false,
+    "updateAvailable": true,
+    "downloadUrl": "https://secure-file-host.example/devsphere-1.2.0.apk",
+    "releaseNotes": "Performance improvements and bug fixes.",
+    "apkSha256": "HEX_ENCODED_SHA256",
+    "apkSizeBytes": 29360128,
+    "publishedAt": "2026-12-05T10:00:00Z",
+    "updateMessage": "A new DevSphere version is available."
+  },
+  "error": null
+}
+
+This is the proposed client/server contract. Coordinate with the server developer and use the final agreed field names and types consistently. Do not silently assume fields exist before the server implementation is deployed.
+
+Field definitions:
+- latestVersionName: human-readable version name, for example "1.2.0".
+- latestVersionCode: monotonically increasing Android versionCode for the latest published APK.
+- minimumSupportedVersionCode: lowest Android versionCode permitted to use the app.
+- forceUpdate: server-controlled mandatory-update flag.
+- updateAvailable: optional server hint. The client must still compare version codes itself.
+- downloadUrl: HTTPS URL to the APK file hosted on the approved file host (Cloudinary or another agreed HTTPS file host).
+- releaseNotes: release notes shown to the user.
+- apkSha256: SHA-256 digest of the exact APK file, used to verify integrity after download.
+- apkSizeBytes: expected file size in bytes; may be used for progress and validation.
+- publishedAt: publication timestamp.
+- updateMessage: optional user-facing update message.
+
+The server must return a valid, stable JSON structure and appropriate HTTP status codes. The client must handle missing optional fields and reject malformed or unsafe required values. Never accept an arbitrary non-HTTPS download URL.
+
+3. VERSION COMPARISON
+---------------------
+
+Use Android BuildConfig.VERSION_CODE / PackageInfo longVersionCode (or the equivalent supported by the project's Android SDK) as the authoritative installed version number.
+
+Do not compare version-name strings lexicographically. For example, string comparison can incorrectly order "1.10.0" and "1.9.0". Use numeric versionCode comparison.
+
+Definitions:
+- installedVersionCode: versionCode installed on the device.
+- latestVersionCode: versionCode supplied by server.
+- minimumSupportedVersionCode: minimum versionCode supplied by server.
+
+Rules:
+1. If installedVersionCode is greater than latestVersionCode, do not downgrade. Treat the device as newer than the server configuration, log a diagnostic event, and allow normal access unless the server's agreed policy explicitly says otherwise.
+2. If installedVersionCode is equal to latestVersionCode, no update is available.
+3. If installedVersionCode is lower than latestVersionCode, an update is available.
+4. If installedVersionCode is lower than minimumSupportedVersionCode, the installed app is unsupported and access to the main app must be blocked.
+5. A forced update must be enforced when the server's policy requires it. Recommended rule: force access blocking whenever installedVersionCode < minimumSupportedVersionCode. The forceUpdate field can additionally require an update to latestVersionCode if the product owner and server contract explicitly define that behaviour. Agree and document this distinction with the server developer so that forceUpdate is not interpreted inconsistently.
+6. Never allow a client-side bypass of a mandatory update by dismissing a dialog, pressing Back, reopening the app, or navigating directly to another screen.
+
+Recommended server policy:
+- minimumSupportedVersionCode determines the hard access floor.
+- latestVersionCode determines whether a newer release exists.
+- forceUpdate may be used as an explicit server switch to make the latest release mandatory. If this mode is enabled, document that installedVersionCode < latestVersionCode blocks app access.
+The final implementation must use one clearly agreed rule across server and Android client.
+
+4. APP STARTUP AND UPDATE CHECK TIMING
+--------------------------------------
+
+Perform an update check:
+- On cold app launch, before the user is allowed into the main app.
+- After the app returns to the foreground, subject to a reasonable throttle (for example, do not repeat the network request on every brief activity resume).
+- When the user taps "Check for updates" in Settings.
+- After an update installation/relaunch, before allowing normal access.
+
+Do not make the app unusable while a normal optional-update check is running. Show the existing launch/loading experience while the initial check runs.
+
+For a mandatory-update decision, do not display protected app content or allow normal navigation until the policy check has completed successfully. If the server is temporarily unreachable, apply the explicit offline policy in Section 10 rather than accidentally treating the installed version as supported.
+
+Cache the last valid configuration with its fetched timestamp for diagnostics and carefully controlled offline behaviour. A cached configuration must not silently override a newer valid server response. Apply a maximum cache age defined by the product/server team.
+
+5. USER EXPERIENCE: NO UPDATE
+-----------------------------
+
+If installedVersionCode is supported and equals latestVersionCode:
+- Continue into the app normally.
+- Do not show an update dialog.
+- Settings may show "You're up to date" and the current installed version.
+- The user can manually check again from Settings.
+
+6. USER EXPERIENCE: OPTIONAL UPDATE
+-----------------------------------
+
+If installedVersionCode < latestVersionCode but the installed version is still permitted:
+- Allow the user to use the app normally.
+- Show a non-blocking update notice using the existing DevSphere UI style.
+- Provide release notes and the new version name.
+- Provide an "Update now" action.
+- Provide a "Later" action.
+- Add an update section in Settings showing the available version, release notes, download state, and a "Download update" / "Install update" action as appropriate.
+- Do not repeatedly interrupt the user after they select "Later".
+- Keep the update available in Settings.
+- A later reminder should be low frequency and non-intrusive. Do not issue a notification every time the user opens the app.
+- Do not automatically download an optional update unless the user has explicitly enabled/accepted that behaviour in the app's existing settings or the product owner has approved it. Default behaviour: start download when the user taps "Update now" or "Download update".
+
+If the user selects "Later":
+- Close the prompt.
+- Keep the app fully usable.
+- Keep the update information in Settings.
+- Do not discard a completed APK.
+- Do not repeatedly show the same prompt on every launch. Use a persisted dismissal/reminder policy, while allowing the user to manually check or download from Settings.
+
+7. USER EXPERIENCE: FORCED UPDATE
+----------------------------------
+
+When the installed version is below the server-defined minimum supported version, or below latestVersionCode when the agreed force-update policy makes latest mandatory:
+- Block access to the main app.
+- Show a dedicated, clear "Update required" screen.
+- Display installed version, required/latest version, update message and release notes.
+- Provide a prominent "Update now" button.
+- Do not provide a "Continue", "Skip", "Not now", or equivalent bypass.
+- Prevent Back navigation or deep links from entering protected app screens.
+- Do not start normal authenticated app navigation until the mandatory version requirement is satisfied.
+- The update screen may allow retrying the configuration check and APK download.
+- The user may leave the app or interact with Android system UI, but returning to the app must show the mandatory update gate again until the required version is installed.
+
+If the download completes and the user chooses "Later" or closes the installer:
+- Keep the downloaded APK.
+- Keep the app blocked.
+- Show an "Install update" action on the update-required screen and in the notification.
+- Re-check installed version when the app resumes.
+- Only unblock the app after the newly installed version is verified as meeting the server's current minimum/forced requirement.
+
+A forced update must never be bypassed just because an APK was downloaded. Installation must complete successfully first.
+
+8. BACKGROUND APK DOWNLOAD
+---------------------------
+
+The APK download must run in the background so the user can leave DevSphere or navigate away while downloading.
+
+Use Android WorkManager for a reliable, constraint-aware background download where appropriate. A foreground worker with a visible notification may be required for a user-initiated long-running download, depending on target SDK and Android version. Alternatively, use Android DownloadManager if it meets the project's needs for reliable download, progress, and lifecycle handling. Choose one primary implementation and avoid running duplicate download mechanisms.
+
+Requirements:
+- Download only from a validated HTTPS URL supplied by the server.
+- Use a unique work/download identifier so duplicate taps do not start duplicate downloads.
+- Persist download state across activity recreation and process death.
+- Support retry after recoverable network failures.
+- Use appropriate network constraints; do not require unmetered Wi-Fi unless product requirements explicitly say so.
+- Write the APK to app-controlled storage or another secure location appropriate for PackageInstaller access.
+- Do not expose the APK through a publicly accessible filesystem path.
+- Validate the downloaded file exists, is non-empty, and matches apkSizeBytes when the server supplies a size.
+- Calculate SHA-256 after download and compare with apkSha256.
+- If the checksum fails, delete/quarantine the file, report an error, and never offer installation.
+- Handle insufficient storage, unavailable network, interrupted download, expired URL, HTTP errors, and device restart.
+- Do not trust the filename or content type alone. Verify the file and APK package identity.
+- Ensure the downloaded APK's application/package ID matches the installed DevSphere application.
+- Ensure the APK is signed with the same signing certificate lineage accepted by Android for an in-place update. Never attempt an incompatible package replacement.
+- Clean up obsolete or invalid APK files safely, but retain a valid completed APK until installed or replaced by a newer update.
+
+If the download host uses expiring or signed URLs, the app must be able to request a fresh configuration/download URL on retry. Do not hardcode a temporary signed URL in the Android app.
+
+9. ANDROID NOTIFICATIONS
+------------------------
+
+The download-progress notification is a LOCAL ANDROID NOTIFICATION generated by the app's download worker. It is not an FCM push message. Use a local notification because the device has direct knowledge of download progress.
+
+Create an appropriate notification channel, for example:
+- Channel name: "App updates"
+- Channel description: "DevSphere update download and installation status"
+- Channel importance: suitable for ongoing progress and completion without unnecessary interruption.
+
+While downloading:
+- Show app name/icon and "Downloading DevSphere update".
+- Show target version.
+- Show determinate progress percentage when total size is known.
+- Show downloaded bytes and total bytes where practical.
+- Update notification progress without spamming multiple notifications.
+- Use an ongoing notification while the download is active.
+- Provide a tap action that opens the update screen or Settings update section.
+- Do not display false progress if the server does not provide a reliable total size; use an indeterminate progress indicator instead.
+
+Example:
+"DevSphere — Downloading update"
+"Version 1.2.0 · 18 MB of 28 MB"
+Progress: 65%
+
+When download fails:
+- Update the notification or show a failure notification with a concise explanation.
+- Provide a retry action where practical.
+- Keep the app's Settings/update screen state accurate.
+- Do not leave a permanent notification that falsely indicates an active download.
+
+When download completes and verification succeeds:
+- Replace the progress notification with a completion notification:
+  "DevSphere update ready"
+  "Version 1.2.0 has downloaded and is ready to install."
+- Provide actions:
+  - "Install now": opens the Android package installer.
+  - "Later": dismisses the notification or defers installation while retaining the APK.
+- Tapping the notification itself should open the appropriate update screen.
+- If mandatory, the app remains blocked until installation is complete, even if the user chooses Later.
+- If optional, the user may continue using the current app and install later.
+
+Android 13 and newer require runtime notification permission for ordinary notifications. Request POST_NOTIFICATIONS at an appropriate contextual moment and handle denial gracefully. Do not make notification permission a condition for downloading or installing updates. If permission is denied, the download must still work and the app must show progress/completion in its own UI where possible.
+
+Respect notification channel settings and Android background execution restrictions. Do not promise that a notification can always be displayed if the user or OS has disabled notifications.
+
+10. INSTALLATION FLOW
+---------------------
+
+After a successful download and SHA-256 verification:
+- Mark the update as "Downloaded — ready to install".
+- Make the "Install update" action available in the app's update screen and notification.
+- Launch Android's supported package installation flow using PackageInstaller or the appropriate ACTION_VIEW/content URI flow with a secure FileProvider, depending on the project's implementation.
+- Use a content:// URI, not a raw file:// URI.
+- Configure FileProvider paths narrowly; do not expose the entire filesystem.
+- Handle Android's "Install unknown apps" permission requirement where applicable. Explain why the permission is needed and direct the user to the correct system settings only when necessary.
+- Do not try to bypass Android's package installer confirmation.
+- Do not claim installation succeeded merely because the installer was launched.
+- On return to the app, query PackageManager for the installed version and compare it with the server policy.
+- If the installer was cancelled or failed, retain the verified APK and offer Install again.
+- If installation succeeded, the app should relaunch or be opened by the user and perform a fresh update check.
+
+The app cannot silently install a normal APK update on ordinary consumer Android devices. The user must confirm the Android installation prompt. Do not implement root-only, device-owner-only, or hidden installation behaviour.
+
+11. SETTINGS UPDATE SECTION
+---------------------------
+
+Add an update section to the existing Settings screen without redesigning unrelated Settings UI.
+
+Display:
+- Current installed version name and versionCode.
+- Update status: up to date / update available / downloading / downloaded / installation pending / update required / failed.
+- Latest available version.
+- Release notes.
+- Last checked timestamp.
+- Download progress and retry state when applicable.
+
+Actions:
+- "Check for updates"
+- "Download update" when an optional update is available and not downloaded.
+- "Install update" when a verified APK is ready.
+- "Retry download" after a recoverable failure.
+- For a forced update, the mandatory update screen must remain the primary gate; Settings is not a bypass.
+
+If no update is available, show a simple "You're up to date" state.
+
+12. OFFLINE AND SERVER-UNAVAILABLE POLICY
+-----------------------------------------
+
+Define and implement explicit behaviour for configuration check failures.
+
+Recommended policy:
+- If a recent valid configuration is cached and still within the agreed maximum cache age, use it only according to the agreed offline policy.
+- If the app has never received valid configuration, do not invent a latest version or claim the app is up to date.
+- For an already-installed version, a temporary network failure should normally show a retryable connectivity state rather than permanently locking every user out.
+- However, if the app has previously received a valid mandatory-update instruction and that instruction is still within the agreed enforcement/cache period, do not silently bypass it while offline.
+- Provide "Retry" and a clear network error message.
+- Do not treat HTTP errors, invalid JSON, missing required fields, or checksum failures as successful update checks.
+- Avoid infinite launch loops. The user should see a clear retry state.
+
+The product owner and server developer must agree the maximum configuration cache age and offline enforcement behaviour before release.
+
+13. SECURITY AND VALIDATION
+---------------------------
+
+- Use HTTPS for API and APK downloads.
+- Validate download URL scheme and host against an approved host allowlist where practical.
+- Never execute or open an APK before checksum verification.
+- Verify SHA-256 against the server-provided digest.
+- Verify APK package/application ID.
+- Rely on Android's package signature verification for installation compatibility; do not weaken signing checks.
+- Never accept update configuration from deep-link parameters, user input, or untrusted push payloads.
+- Do not store secrets or privileged server credentials in the APK.
+- Do not allow a client-side preference to disable a mandatory update.
+- Treat server responses as untrusted input and validate types, ranges, string lengths and URLs.
+- Prevent path traversal and unsafe filenames.
+- Use secure storage and narrow FileProvider configuration.
+- Log update state and failures without logging sensitive tokens or signed URL query strings.
+- Do not collect unnecessary personal data for update checks.
+
+14. ADMIN/SERVER INTEGRATION REQUIREMENTS
+-----------------------------------------
+
+The Android app consumes configuration controlled by the DevSphere server's admin dashboard. The Android developer must coordinate with the server developer on the exact endpoint schema.
+
+The server admin dashboard is expected to let authorized administrators manage:
+- Latest version name.
+- Latest versionCode.
+- Minimum supported versionCode.
+- Force-update policy.
+- APK HTTPS download URL.
+- Release notes.
+- SHA-256 checksum.
+- APK size.
+- User-facing update message.
+- Publication/activation status.
+
+Publishing a new APK should involve uploading the APK to the approved HTTPS file host, calculating and verifying its SHA-256 digest, then saving the correct metadata in the server's admin-controlled configuration.
+
+The Android app must fetch the current server configuration; do not require a new Android app release just to change the update policy or publish a new version's metadata.
+
+The API endpoint must be publicly readable but writable only through properly authenticated and authorized server-side admin operations. Never allow the Android client to change global update configuration.
+
+15. ANALYTICS AND DIAGNOSTICS
+-----------------------------
+
+Record useful, privacy-conscious diagnostic events:
+- Update check started/succeeded/failed.
+- Installed versionCode and server latest/minimum versionCode.
+- Optional or forced update decision.
+- Download started/progress/completed/failed.
+- Checksum verification success/failure.
+- Installer launched/cancelled/returned.
+- Installed version after returning from installer.
+
+Avoid recording access tokens, personal message content, or full signed download URLs. Use existing app analytics/logging conventions. Do not make analytics a dependency for update enforcement.
+
+16. TESTING AND ACCEPTANCE CRITERIA
+-----------------------------------
+
+Test on supported Android versions and representative devices, including Android 13+ notification permission behaviour.
+
+Required test cases:
+
+A. Current version:
+- Server latestVersionCode equals installedVersionCode.
+- App opens normally.
+- No update prompt appears.
+- Settings reports up to date.
+
+B. Optional update:
+- Installed version is below latest but not below minimum.
+- App remains usable.
+- Optional update notice appears.
+- User selects Later.
+- App remains usable and does not repeatedly interrupt the user.
+- Settings still offers the update.
+
+C. Optional update download:
+- User starts download.
+- Download continues after navigating away or closing the Activity.
+- Progress notification updates correctly.
+- Download completes and checksum validates.
+- Completion notification offers Install now and Later.
+- Later retains the APK.
+- Settings offers Install update.
+
+D. Forced update:
+- Installed version is below the enforced minimum.
+- Main app content/navigation is blocked.
+- Back, relaunch, deep links and Activity recreation do not bypass the gate.
+- Download starts and runs in background.
+- Choosing Later does not unblock the app.
+- After successful installation, the app checks the server and only then grants access if supported.
+
+E. Download failures:
+- No network.
+- Connection lost mid-download.
+- Server returns 404/500.
+- Expired download URL.
+- Insufficient storage.
+- Downloaded file has wrong size.
+- SHA-256 mismatch.
+- Download is interrupted by process death/device restart.
+- Retry works and does not create duplicate downloads.
+
+F. Installer behaviour:
+- Install unknown apps permission not granted.
+- User cancels installer.
+- Installation fails due to incompatible signature.
+- Package ID mismatch.
+- Successful installation.
+- App returns with the new version installed and rechecks server.
+
+G. Notification behaviour:
+- Android 13+ notification permission granted.
+- Permission denied.
+- Notifications disabled at system/channel level.
+- Progress, failure and completion states.
+- Tapping notification opens the correct update screen.
+- No stale ongoing notification remains after completion/failure.
+
+H. Configuration/API:
+- Valid response.
+- Missing optional fields.
+- Missing required fields.
+- Invalid JSON.
+- Unsupported response schema.
+- HTTP 401/403/404/500.
+- Timeout.
+- Older cached config.
+- Server latest version lower than installed version.
+- Force-update policy changes while the app is running.
+
+Acceptance criteria:
+- Version comparisons use numeric versionCode.
+- Optional updates never block app use.
+- Mandatory updates reliably block app use until the required version is installed.
+- Background download works without keeping the main Activity open.
+- Notifications accurately reflect download state when notification permission is available.
+- A completed APK is checksum-verified before installation is offered.
+- The Android installer is used; no silent-install workaround is attempted.
+- "Later" retains a verified APK.
+- A forced-update user remains blocked after selecting Later.
+- After installation, the app rechecks the server before allowing access.
+- Existing DevSphere features and UI outside the update feature remain unchanged.
+
+17. IMPLEMENTATION DELIVERABLES
+-------------------------------
+
+The Android developer must deliver:
+1. API client/model for the agreed /api/v1/app/config response.
+2. Numeric version comparison and update-policy evaluator.
+3. Startup/foreground update-check integration.
+4. Mandatory update gate screen.
+5. Optional update notice.
+6. Settings update section.
+7. Background APK download worker/service.
+8. Progress, failure and completion notifications.
+9. Download persistence and retry/resume handling.
+10. SHA-256 and APK identity validation.
+11. Secure Android installation handoff.
+12. Post-install version recheck.
+13. Automated tests for policy, version comparison, download state and failure handling.
+14. Manual QA evidence for the acceptance cases above.
+15. Documentation of any server response fields or permissions required.
+
+18. IMPLEMENTATION BOUNDARIES
+-----------------------------
+
+- This specification is for the DevSphere Android app developer.
+- The server endpoint and admin dashboard configuration must be implemented by the server team separately.
+- Coordinate the exact JSON schema with the server team before coding against it.
+- Do not change unrelated app UI or features.
+- Do not replace the existing app architecture without approval.
+- Do not change applicationId/package name or signing identity.
+- Do not publish a production APK until the server endpoint, APK hosting, checksum metadata, signing compatibility and forced-update policy have been tested together.
+- Do not claim the update system is complete until the acceptance criteria have passed.
+
+END OF SPECIFICATION

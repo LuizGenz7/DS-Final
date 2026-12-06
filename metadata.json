@@ -1,0 +1,6 @@
+{
+  "name": "DevSphere",
+  "description": "Offline-first developer social network for sharing knowledge, showcasing projects, joining communities, collaborating, messaging, and accessing Gemini Dev Assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
