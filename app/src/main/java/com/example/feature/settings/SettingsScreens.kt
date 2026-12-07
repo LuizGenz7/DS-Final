@@ -70,6 +70,7 @@ fun SettingsScreen(
   onOpenSupport: () -> Unit,
   onOpenAssistant: () -> Unit,
   onOpenCloudProviders: () -> Unit,
+  onOpenGoogleDrive: () -> Unit = {},
   onOpenLegal: () -> Unit,
   onSignedOut: () -> Unit,
   onShowMessage: (String) -> Unit,
@@ -78,13 +79,17 @@ fun SettingsScreen(
   val pendingCount by viewModel.pendingOutboxCount.collectAsStateWithLifecycle()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val gitHubStatus by viewModel.gitHubStatus.collectAsStateWithLifecycle()
+  val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
+  val driveBackupPrefs by viewModel.driveBackupPrefs.collectAsStateWithLifecycle()
   val colors = DevSphereTheme.colors
   val context = LocalContext.current
   var showAboutDialog by remember { mutableStateOf(false) }
+  var showDriveConnectDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(sessionMetadata?.accountId) {
     if (sessionMetadata != null) {
       viewModel.refreshGitHubStatus()
+      viewModel.refreshDriveStatus()
     }
   }
 
@@ -260,6 +265,168 @@ fun SettingsScreen(
             }
 
             HorizontalDivider(color = colors.colorDivider)
+
+            // Google Drive & Workspace Integration
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(LucideIcons.CloudUpload, contentDescription = null, tint = colors.colorAccent, modifier = Modifier.size(22.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Google Drive & Workspace", style = MaterialTheme.typography.titleSmall, color = colors.colorTextPrimary)
+                Text(
+                  text = when {
+                    driveStatus.authExpired -> "Authorization expired — reconnect your Google account"
+                    driveStatus.connected -> "Backup IDE projects, sync folders & attach Workspace Docs"
+                    else -> "Back up IDE projects, sync folders & collaborate with Docs/Sheets/Slides"
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = if (driveStatus.authExpired) colors.colorError else colors.colorTextSecondary,
+                )
+              }
+              Surface(
+                color = when {
+                  driveStatus.authExpired -> colors.colorError.copy(alpha = 0.14f)
+                  driveStatus.connected -> colors.colorAccentContainer
+                  else -> colors.colorSurfaceElevated
+                },
+                shape = RoundedCornerShape(8.dp),
+              ) {
+                Text(
+                  text = when {
+                    driveStatus.authExpired -> "Expired"
+                    driveStatus.connected -> "Connected"
+                    else -> "Not Linked"
+                  },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = when {
+                    driveStatus.authExpired -> colors.colorError
+                    driveStatus.connected -> colors.colorSuccess
+                    else -> colors.colorTextSecondary
+                  },
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
+
+            if (driveStatus.connected || driveStatus.authExpired) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .background(colors.colorSurfaceElevated, RoundedCornerShape(12.dp))
+                  .padding(12.dp),
+              ) {
+                DevSphereAvatar(
+                  displayName = driveStatus.displayName ?: driveStatus.email ?: "Google Drive",
+                  imageUrl = driveStatus.avatarUrl,
+                  size = 42.dp,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = driveStatus.displayName?.takeIf { it.isNotBlank() } ?: driveStatus.email ?: "Google Account",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.colorTextPrimary,
+                  )
+                  driveStatus.email?.takeIf { it.isNotBlank() }?.let { email ->
+                    Text(email, style = MaterialTheme.typography.labelMedium, color = colors.colorAccent)
+                  }
+                  if (driveStatus.scopes.isNotEmpty()) {
+                    Text(
+                      text = "Scopes: ${driveStatus.scopes.joinToString(", ") { it.substringAfterLast('/') }}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = colors.colorTextTertiary,
+                    )
+                  }
+                }
+              }
+
+              if (driveStatus.authExpired) {
+                PrimaryActionButton(
+                  text = if (uiState.driveBusy) "Reconnecting..." else "Reconnect Google Drive",
+                  enabled = !uiState.driveBusy,
+                  onClick = { showDriveConnectDialog = true },
+                  modifier = Modifier.fillMaxWidth().testTag("settings_drive_reconnect_btn"),
+                )
+              } else {
+                SettingsSwitchRow(
+                  title = "Scheduled Project Auto-Backup",
+                  subtitle = if (driveBackupPrefs.autoBackupEnabled) {
+                    "Runs every ${driveBackupPrefs.backupIntervalHours}h on Wi‑Fi/network · Secrets & .env excluded"
+                  } else {
+                    "Automatically back up your active IDE project to Google Drive"
+                  },
+                  checked = driveBackupPrefs.autoBackupEnabled,
+                  onCheckedChange = { enabled ->
+                    viewModel.setDriveAutoBackup(enabled, context, onShowMessage)
+                  },
+                  tag = "settings_drive_autobackup_switch",
+                )
+                if (driveBackupPrefs.autoBackupEnabled) {
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(6 to "6h", 12 to "12h", 24 to "24h", 168 to "7d").forEach { (hours, label) ->
+                      DevSphereChip(
+                        label = label,
+                        selected = driveBackupPrefs.backupIntervalHours == hours,
+                        onClick = { viewModel.setDriveBackupInterval(hours, context) },
+                      )
+                    }
+                  }
+                  driveBackupPrefs.lastScheduledBackupStatus?.let { status ->
+                    Text(
+                      text = "Last run: $status",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = colors.colorTextTertiary,
+                    )
+                  }
+                }
+              }
+
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                  onClick = onOpenGoogleDrive,
+                  modifier = Modifier.weight(1.2f).minimumInteractiveComponentSize().testTag("settings_drive_open_btn"),
+                ) {
+                  Text("Open Drive")
+                }
+                OutlinedButton(
+                  onClick = { viewModel.refreshDriveStatus() },
+                  enabled = !uiState.driveBusy,
+                  modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_drive_refresh_btn"),
+                ) {
+                  if (uiState.driveBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                  } else {
+                    Text("Refresh")
+                  }
+                }
+                OutlinedButton(
+                  onClick = { viewModel.disconnectGoogleDrive(context, onShowMessage) },
+                  enabled = !uiState.driveBusy,
+                  modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_drive_disconnect_btn"),
+                ) {
+                  Text("Revoke", color = colors.colorError)
+                }
+              }
+            } else {
+              Text(
+                text = "Authorize via Google's official OAuth flow with account selection. OAuth tokens remain securely on the server and .env/keys are never uploaded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.colorTextSecondary,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                PrimaryActionButton(
+                  text = if (uiState.driveBusy) "Opening Google..." else "Connect Google Drive",
+                  enabled = !uiState.driveBusy,
+                  onClick = { showDriveConnectDialog = true },
+                  modifier = Modifier.weight(1f).testTag("settings_drive_connect_btn"),
+                )
+              }
+            }
+
+            HorizontalDivider(color = colors.colorDivider)
             SettingsNavRow(
               icon = LucideIcons.Network,
               title = "Cloud Development Providers",
@@ -317,6 +484,58 @@ fun SettingsScreen(
               onClick = { showAboutDialog = true },
             )
           }
+        }
+
+        if (showDriveConnectDialog) {
+          var accountHint by remember { mutableStateOf(driveStatus.email.orEmpty()) }
+          androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDriveConnectDialog = false },
+            containerColor = colors.colorSurfaceElevated,
+            title = { Text("Connect Google Drive", color = colors.colorTextPrimary) },
+            text = {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                  text = "You will be redirected to Google's official OAuth screen to choose an account and grant Drive access. DevSphere never stores your password or raw OAuth tokens on-device.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = colors.colorTextSecondary,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                  value = accountHint,
+                  onValueChange = { accountHint = it },
+                  label = { Text("Preferred Google email (optional)") },
+                  placeholder = { Text("Leave blank to choose account in Google") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("drive_account_hint_input"),
+                )
+              }
+            },
+            confirmButton = {
+              TextButton(
+                onClick = {
+                  showDriveConnectDialog = false
+                  viewModel.connectGoogleDriveOAuth(
+                    loginHint = accountHint,
+                    onLaunchUrl = { url ->
+                      runCatching {
+                        context.startActivity(
+                          Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                      }.onFailure {
+                        onShowMessage("Could not open browser for Google authorization.")
+                      }
+                    },
+                    onNotice = onShowMessage,
+                  )
+                },
+                modifier = Modifier.testTag("drive_connect_confirm_btn"),
+              ) {
+                Text("Continue to Google", color = colors.colorAccent)
+              }
+            },
+            dismissButton = {
+              TextButton(onClick = { showDriveConnectDialog = false }) { Text("Cancel") }
+            },
+          )
         }
 
         if (showAboutDialog) {

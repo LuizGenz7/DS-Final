@@ -831,4 +831,90 @@ interface DevSphereApiService {
 
   @DELETE("integrations/github")
   suspend fun disconnectGitHubIntegration(): Response<ApiSuccessEnvelope<GenericStatusResponseDto>>
+
+  // ==================== INTEGRATIONS (GOOGLE DRIVE & WORKSPACE) ====================
+
+  @POST("integrations/google-drive/start")
+  suspend fun startGoogleDriveOAuth(
+    @Body body: GoogleDriveOAuthStartRequestDto = GoogleDriveOAuthStartRequestDto(),
+  ): Response<ApiSuccessEnvelope<GoogleDriveOAuthStartResponseDto>>
+
+  @POST("integrations/google-drive/complete")
+  suspend fun completeGoogleDriveOAuth(
+    @Body body: GoogleDriveOAuthCompleteRequestDto,
+  ): Response<ApiSuccessEnvelope<GoogleDriveIntegrationStatusDto>>
+
+  @GET("integrations/google-drive/status")
+  suspend fun getGoogleDriveIntegrationStatus(): Response<ApiSuccessEnvelope<GoogleDriveIntegrationStatusDto>>
+
+  @DELETE("integrations/google-drive")
+  suspend fun disconnectGoogleDriveIntegration(): Response<ApiSuccessEnvelope<GenericStatusResponseDto>>
+
+  @GET("integrations/google-drive/files")
+  suspend fun listGoogleDriveFiles(
+    @Query("folderId") folderId: String? = null,
+    @Query("q") q: String? = null,
+    @Query("mimeType") mimeType: String? = null,
+    @Query("cursor") cursor: String? = null,
+    @Query("limit") limit: Int = 50,
+  ): Response<ApiSuccessEnvelope<DriveFilesListDto>>
+
+  @GET("integrations/google-drive/files/{fileId}")
+  suspend fun getGoogleDriveFile(
+    @Path("fileId") fileId: String,
+  ): Response<ApiSuccessEnvelope<DriveFileDto>>
+
+  @GET("integrations/google-drive/files/{fileId}/content")
+  suspend fun getGoogleDriveFileContent(
+    @Path("fileId") fileId: String,
+    @Query("exportMimeType") exportMimeType: String? = null,
+  ): Response<ApiSuccessEnvelope<DriveFileContentDto>>
+
+  @POST("integrations/google-drive/files")
+  suspend fun createGoogleDriveItem(
+    @Body body: DriveCreateItemRequestDto,
+  ): Response<ApiSuccessEnvelope<DriveFileDto>>
+
+  @POST("integrations/google-drive/files/upload")
+  suspend fun uploadGoogleDriveFile(
+    @Body body: DriveUploadFileRequestDto,
+  ): Response<ApiSuccessEnvelope<DriveFileDto>>
+
+  @PATCH("integrations/google-drive/files/{fileId}")
+  suspend fun updateGoogleDriveFile(
+    @Path("fileId") fileId: String,
+    @Body body: DriveUpdateItemRequestDto,
+  ): Response<ApiSuccessEnvelope<DriveFileDto>>
+
+  @DELETE("integrations/google-drive/files/{fileId}")
+  suspend fun deleteGoogleDriveFile(
+    @Path("fileId") fileId: String,
+  ): Response<ApiSuccessEnvelope<GenericStatusResponseDto>>
+
+  @GET("integrations/google-drive/files/{fileId}/permissions")
+  suspend fun getGoogleDriveFilePermissions(
+    @Path("fileId") fileId: String,
+  ): Response<ApiSuccessEnvelope<DrivePermissionsListDto>>
+
+  @POST("integrations/google-drive/files/{fileId}/permissions")
+  suspend fun shareGoogleDriveFile(
+    @Path("fileId") fileId: String,
+    @Body body: DriveSharePermissionRequestDto,
+  ): Response<ApiSuccessEnvelope<DrivePermissionsListDto>>
+
+  @GET("integrations/google-drive/backups")
+  suspend fun listGoogleDriveBackups(
+    @Query("projectId") projectId: String? = null,
+    @Query("folderId") folderId: String? = null,
+  ): Response<ApiSuccessEnvelope<DriveBackupsListDto>>
+
+  @POST("integrations/google-drive/backups")
+  suspend fun createGoogleDriveBackup(
+    @Body body: DriveBackupUploadRequestDto,
+  ): Response<ApiSuccessEnvelope<DriveBackupSummaryDto>>
+
+  @GET("integrations/google-drive/backups/{backupId}")
+  suspend fun restoreGoogleDriveBackup(
+    @Path("backupId") backupId: String,
+  ): Response<ApiSuccessEnvelope<DriveBackupRestoreDto>>
 }

@@ -272,8 +272,10 @@ class ProjectRepository(
     type: String = "question",
     documentUri: Uri? = null,
     audioAttachment: PendingAudioAttachment? = null,
+    extraAttachments: List<MediaAttachmentDto> = emptyList(),
   ): AppResult<ProjectDiscussionItemDto> {
     val uploadedAttachments = mutableListOf<MediaAttachmentDto>()
+    uploadedAttachments += extraAttachments
     if (documentUri != null) {
       when (
         val up = cloudinaryUploader.uploadAttachment(
@@ -359,8 +361,10 @@ class ProjectRepository(
     type: String = "progress",
     documentUri: Uri? = null,
     audioAttachment: PendingAudioAttachment? = null,
+    extraAttachments: List<MediaAttachmentDto> = emptyList(),
   ): AppResult<ProjectDiscussionItemDto> {
     val uploadedAttachments = mutableListOf<MediaAttachmentDto>()
+    uploadedAttachments += extraAttachments
     if (documentUri != null) {
       when (
         val up = cloudinaryUploader.uploadAttachment(
@@ -466,6 +470,9 @@ class ProjectRepository(
     url: String,
     description: String?,
     type: String,
+    fileName: String? = null,
+    mimeType: String? = null,
+    sizeBytes: Long? = null,
   ): AppResult<ProjectResourceDto> {
     val res = safeApiCall {
       api.addProjectResource(
@@ -475,6 +482,9 @@ class ProjectRepository(
           url = url.trim(),
           description = description?.trim()?.takeIf { it.isNotBlank() },
           type = type,
+          fileName = fileName,
+          mimeType = mimeType,
+          sizeBytes = sizeBytes,
         ),
       )
     }

@@ -53,7 +53,7 @@ class CloudCredentialsVault(context: Context) {
   fun redactSecrets(input: String, extraSecrets: List<String> = emptyList()): String {
     if (input.isEmpty()) return input
     var clean = input
-    listOf("daytona", "e2b", "github_actions", "custom_runner").forEach { pid ->
+    listOf("daytona", "e2b", "github_actions", "custom_runner", "google_drive").forEach { pid ->
       val sec = getProviderSecret(pid)
       if (!sec.isNullOrBlank() && sec.length >= 6) {
         clean = clean.replace(sec, "[REDACTED_${pid.uppercase()}_KEY]")
@@ -64,6 +64,7 @@ class CloudCredentialsVault(context: Context) {
         clean = clean.replace(sec, "[REDACTED_SECRET]")
       }
     }
+    clean = clean.replace(Regex("""ya29\.[A-Za-z0-9\-_]{16,}"""), "[REDACTED_GOOGLE_TOKEN]")
     clean = clean.replace(
       Regex("""(?i)(Authorization\s*[:=]\s*(?:Bearer|Basic)\s+|Authorization\s*[:=]\s*|Bearer\s+|(?:X-API-Key|X-Access-Token)\s*[:=]\s*)([^\s"']+)"""),
     ) { m ->

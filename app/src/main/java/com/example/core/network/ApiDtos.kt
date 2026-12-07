@@ -1289,3 +1289,189 @@ data class GitHubIntegrationStatusDto(
   val scopes: List<String> = emptyList(),
   val connectedAt: String? = null,
 )
+
+// ==================== INTEGRATIONS (GOOGLE DRIVE & WORKSPACE) ====================
+
+@JsonClass(generateAdapter = true)
+data class GoogleDriveOAuthStartRequestDto(
+  val returnUri: String = "devsphere://integrations/google-drive/callback",
+  val loginHint: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GoogleDriveOAuthStartResponseDto(
+  val authorizeUrl: String = "",
+  val state: String = "",
+  val scopes: List<String> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class GoogleDriveOAuthCompleteRequestDto(
+  val code: String = "",
+  val state: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class GoogleDriveIntegrationStatusDto(
+  val connected: Boolean = false,
+  val email: String? = null,
+  val displayName: String? = null,
+  val avatarUrl: String? = null,
+  val scopes: List<String> = emptyList(),
+  val connectedAt: String? = null,
+  val authExpired: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveCapabilitiesDto(
+  val canEdit: Boolean = true,
+  val canRename: Boolean = true,
+  val canMove: Boolean = true,
+  val canDelete: Boolean = true,
+  val canShare: Boolean = true,
+  val canDownload: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveBreadcrumbDto(
+  val id: String = "",
+  val name: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveFileDto(
+  val id: String = "",
+  val name: String = "",
+  val mimeType: String = "",
+  val isFolder: Boolean = false,
+  val workspaceType: String? = null, // docs | sheets | slides | folder | file
+  val parentIds: List<String> = emptyList(),
+  val sizeBytes: Long? = null,
+  val modifiedTime: String? = null,
+  val webViewLink: String? = null,
+  val iconLink: String? = null,
+  val shared: Boolean = false,
+  val ownedByMe: Boolean = true,
+  val ownerName: String? = null,
+  val ownerEmail: String? = null,
+  val checksum: String? = null,
+  val capabilities: DriveCapabilitiesDto = DriveCapabilitiesDto(),
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveFilesListDto(
+  val items: List<DriveFileDto> = emptyList(),
+  val nextCursor: String? = null,
+  val currentFolderId: String? = null,
+  val breadcrumbs: List<DriveBreadcrumbDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveFileContentDto(
+  val id: String = "",
+  val name: String = "",
+  val mimeType: String = "",
+  val textContent: String? = null,
+  val downloadUrl: String? = null,
+  val webViewLink: String? = null,
+  val previewTruncated: Boolean = false,
+  val modifiedTime: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveCreateItemRequestDto(
+  val name: String,
+  val mimeType: String,
+  val parentFolderId: String? = null,
+  val initialContent: String? = null,
+  val workspaceKind: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveUpdateItemRequestDto(
+  val name: String? = null,
+  val addParentId: String? = null,
+  val removeParentId: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveUploadFileRequestDto(
+  val name: String,
+  val mimeType: String = "text/plain",
+  val parentFolderId: String? = null,
+  val textContent: String? = null,
+  val contentBase64: String? = null,
+  val overwriteExistingId: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class DrivePermissionItemDto(
+  val id: String = "",
+  val role: String = "reader",
+  val type: String = "user",
+  val emailAddress: String? = null,
+  val displayName: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class DrivePermissionsListDto(
+  val items: List<DrivePermissionItemDto> = emptyList(),
+  val webViewLink: String? = null,
+  val shared: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveSharePermissionRequestDto(
+  val emailAddress: String? = null,
+  val role: String = "reader",
+  val type: String = "user",
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveBackupFileEntryDto(
+  val path: String = "",
+  val content: String = "",
+  val languageId: String = "plaintext",
+  val updatedAtMillis: Long = 0L,
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveBackupUploadRequestDto(
+  val projectId: String,
+  val projectName: String,
+  val folderId: String? = null,
+  val backupName: String,
+  val overwriteBackupId: String? = null,
+  val triggerType: String = "manual",
+  val fileCount: Int = 0,
+  val excludedSecretCount: Int = 0,
+  val files: List<DriveBackupFileEntryDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveBackupSummaryDto(
+  val id: String = "",
+  val projectId: String = "",
+  val projectName: String = "",
+  val backupName: String = "",
+  val driveFileId: String = "",
+  val driveFolderId: String? = null,
+  val driveFolderName: String? = null,
+  val webViewLink: String? = null,
+  val fileCount: Int = 0,
+  val totalBytes: Long = 0L,
+  val excludedSecretCount: Int = 0,
+  val triggerType: String = "manual",
+  val createdAt: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveBackupsListDto(
+  val items: List<DriveBackupSummaryDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class DriveBackupRestoreDto(
+  val backup: DriveBackupSummaryDto = DriveBackupSummaryDto(),
+  val files: List<DriveBackupFileEntryDto> = emptyList(),
+)

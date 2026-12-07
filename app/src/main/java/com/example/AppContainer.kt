@@ -218,4 +218,14 @@ class AppContainer(context: Context) {
     preferencesRepository = preferencesRepository,
     apiService = apiService,
   )
+
+  val googleDriveRepository = com.example.feature.drive.GoogleDriveRepository(
+    context = appContext,
+    api = apiService,
+    workspaceDao = database.workspaceDao(),
+    tokenStorage = sessionStorage,
+    preferencesRepository = preferencesRepository,
+    credentialsVault = credentialsVault,
+    plainHttpClient = plainHttpClient,
+  )
 }

@@ -33,6 +33,7 @@ sealed interface DevSphereRoute {
   @Serializable data object IdeProjectsRoute : DevSphereRoute
   @Serializable data class IdeWorkspaceRoute(val projectId: String) : DevSphereRoute
   @Serializable data object CloudProvidersRoute : DevSphereRoute
+  @Serializable data class GoogleDriveRoute(val projectId: String? = null, val initialTab: Int = 0) : DevSphereRoute
 
   // Messaging
   @Serializable data class ChatRoute(val conversationId: String) : DevSphereRoute

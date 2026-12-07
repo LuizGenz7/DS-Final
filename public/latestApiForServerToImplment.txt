@@ -1,0 +1,1303 @@
+================================================================================
+DEVSPHERE ANDROID APP — LATEST SERVER API & INTEGRATION IMPLEMENTATION SPEC
+================================================================================
+Target Server Base URL : https://devsphereio.netlify.app/api/v1/
+Android Application ID : com.aistudio.devsphere.kxmpzq
+App Version            : 1.0.0 (versionCode = 1)
+Firebase Project ID    : devsphere-7d5c7 (Project Number: 355802557492)
+Firebase Android AppID : 1:355802557492:android:5bdb2c346752134e41ee61
+Web OAuth Client ID    : 355802557492-c5bft4kg9l7lr91lium5uecps58hiore.apps.googleusercontent.com
+
+PURPOSE OF THIS DOCUMENT
+This specification lists all NEW and UPDATED endpoints, payload contracts, media
+upload rules (images, videos, voice notes, documents), OAuth integrations
+(GitHub & Google Drive), Git/PR backend proxies, GitHub Actions CI/CD proxies,
+Cloud IDE sandbox proxies (Daytona & E2B), Firestore/token storage requirements,
+deep-link callbacks, and environment variables required for the DevSphere Android
+app to work end-to-end.
+
+IMPORTANT ROUTE UPDATES COMPARED TO OLDER DOCS (/app/serverappApisandDoc.txt):
+1. Cloud Sandbox Health uses:
+     GET /api/v1/cloud/providers/{providerId}/health
+   (NOT POST /api/v1/cloud/providers/test).
+2. GitHub Actions Proxy routes are mounted under /api/v1/github-actions/*
+   (account, repos, branches, workflows, workflows/commit, dispatch, runs,
+    runs/{runId}/logs, runs/{runId}/{action}, artifacts, artifacts/{id}/zip).
+3. Git & PR Proxy routes are mounted under /api/v1/integrations/github/repos/*
+   and OAuth lifecycle under /api/v1/integrations/github/*.
+4. Google Drive & Workspace has 15 endpoints under
+   /api/v1/integrations/google-drive/* (OAuth, file explorer, docs/sheets/slides
+   creation & export, upload/patch/delete, sharing permissions, and workspace backups).
+5. Voice Notes, Videos, and Documents use /api/v1/uploads/media/sign & /complete
+   and attach durationMs + waveform[] + mimeType + mediaType on posts, comments,
+   replies, direct messages, project discussions, updates, and project resources.
+
+================================================================================
+1. GLOBAL INFRASTRUCTURE, HEADERS, AUTHENTICATION & ENVELOPES
+================================================================================
+
+1.1 Standard Headers Sent by Android (AuthInterceptor.kt)
+Every request to https://devsphereio.netlify.app/api/v1/* includes:
+  Accept: application/json
+  X-Client-Platform: android
+  X-App-Version: 1.0.0
+  X-Request-Id: and_<UUID>
+  Authorization: Bearer <FIREBASE_ID_TOKEN>   (all protected endpoints)
+  Idempotency-Key: <UUID>                     (sent on POST posts & POST support/contributions)
+
+Note on Direct Client Actions (No Backend Authorization Header Sent):
+  - Direct Cloudinary upload (POST {uploadUrl}) uses plainHttpClient without
+    DevSphere Authorization header.
+  - Personal-Key / Direct-PAT fallback mode in IDE (when user chooses local
+    Android Keystore secrets instead of Backend Proxy) calls api.github.com /
+    Daytona / E2B directly. Backend Proxy mode routes all calls above through
+    https://devsphereio.netlify.app/api/v1/*.
+
+1.2 Firebase Admin ID Token Verification & Required Error Codes
+Verify `Authorization: Bearer <FIREBASE_ID_TOKEN>` via Firebase Admin SDK:
+  `admin.auth().verifyIdToken(token, true)`  (checkRevoked = true, project `devsphere-7d5c7`)
+
+Android AuthInterceptor special 401/403 handling:
+  - HTTP 401 with code `ID_TOKEN_EXPIRED` or `TOKEN_EXPIRED` (or generic 401):
+    Android forces `FirebaseUser.getIdToken(true)` ONCE and retries the request.
+  - HTTP 401/403 with code `TOKEN_REVOKED`, `ID_TOKEN_REVOKED`, `USER_DISABLED`,
+    `ERROR_USER_DISABLED`, `ERROR_USER_NOT_FOUND`:
+    Android immediately signs out locally and clears account session.
+  - HTTP 401/403 with code `EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED`,
+    `BACKEND_ACCOUNT_MISSING`:
+    Android surfaces the error message without entering a refresh loop.
+
+1.3 Mandatory JSON Envelopes (ALL JSON endpoints except binary ZIP downloads)
+Success Envelope (`ApiSuccessEnvelope<T>`):
+  {
+    "success": true,
+    "data": { ... },
+    "meta": {
+      "requestId": "and_...",
+      "timestamp": "2026-12-07T12:00:00Z",
+      "pagination": {
+        "nextCursor": "string|null",
+        "hasMore": false,
+        "limit": 20
+      }
+    }
+  }
+CRITICAL: Android's `safeApiEnvelopeCall` checks `body.success == true && body.data != null`.
+Never return HTTP 200 with `{ "ok": true }` outside `"data": { ... }`. Always wrap
+inside `"success": true, "data": { ... }`!
+Exception: Binary ZIP download endpoints return raw `application/zip` bytes with
+HTTP 200 OK (and JSON `ApiErrorEnvelope` on 4xx/5xx).
+
+Error Envelope (`ApiErrorEnvelope`):
+  {
+    "success": false,
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "Clear human-readable message shown directly in Android UI.",
+      "retryable": false,
+      "details": [
+        {
+          "field": "fieldName",
+          "code": "INVALID_VALUE",
+          "message": "Field-specific message"
+        }
+      ]
+    },
+    "meta": {
+      "requestId": "and_...",
+      "timestamp": "2026-12-07T12:00:00Z"
+    }
+  }
+Note: Setting `retryable: true` or HTTP 429 / 5xx causes Android Outbox & WorkManager
+to retry idempotent writes cleanly.
+
+1.4 Deep Links, Custom Schemes & Android App Links (Required for OAuth Return)
+Android `MainActivity` registers:
+  1. Custom scheme: `devsphere://*`
+  2. Verified App Links: `https://devsphereio.netlify.app/*` (`autoVerify="true"`)
+
+OAuth Callback URIs supported by Android `DeepLinkParser.kt`:
+  - GitHub OAuth:
+      `devsphere://integrations/github/callback?code=<CODE>&state=<STATE>`
+      or `https://devsphereio.netlify.app/integrations/github/callback?code=...&state=...`
+      (Also accepts optional `&status=...&error=...&error_description=...`)
+  - Google Drive OAuth:
+      `devsphere://integrations/google-drive/callback?code=<CODE>&state=<STATE>`
+      or `https://devsphereio.netlify.app/integrations/google-drive/callback?code=...&state=...`
+      (Also accepts optional `&status=...&error=...&error_description=...`)
+
+Recommended Server App Links Endpoint (if using HTTPS callbacks):
+  Serve `GET https://devsphereio.netlify.app/.well-known/assetlinks.json` with
+  `Content-Type: application/json`:
+  [
+    {
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.aistudio.devsphere.kxmpzq",
+        "sha256_cert_fingerprints": [
+          "<YOUR_RELEASE_SIGNING_SHA256>",
+          "<YOUR_DEBUG_SIGNING_SHA256>"
+        ]
+      }
+    }
+  ]
+
+Recommended OAuth Provider Redirect Strategy (Important for Mobile Browsers):
+  GitHub & Google OAuth apps on the web typically register an HTTPS redirect URI on
+  your Next.js domain, e.g.:
+    - GitHub Callback URL : https://devsphereio.netlify.app/api/v1/integrations/github/oauth-callback
+    - Google Callback URL : https://devsphereio.netlify.app/api/v1/integrations/google-drive/oauth-callback
+  When that Next.js web callback route receives `?code=...&state=...` (or `?error=...`)
+  from GitHub/Google:
+    - Read the `returnUri` originally sent in `POST .../start` (default
+      `devsphere://integrations/github/callback` or `devsphere://integrations/google-drive/callback`)
+      associated with `state` in Firestore/session.
+    - Respond with HTTP 302 Redirect (or HTML with auto-redirect + fallback "Return to DevSphere" button)
+      to: `${returnUri}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`
+      (or `&error=...`).
+    - When Chrome Custom Tabs receives `devsphere://...`, Android automatically launches
+      `MainActivity` (`singleTask`), hands `{ code, state }` to the screen, and the
+      Android app immediately calls `POST integrations/<provider>/complete` with the user's
+      Firebase Bearer token!
+
+================================================================================
+2. MEDIA, VOICE NOTES, VIDEO & DOCUMENT UPLOADS (CLOUDINARY SIGNED FLOW)
+================================================================================
+Source in app: `CloudinaryUploader.kt`, `DevSphereApiService.kt`, `ApiDtos.kt`
+
+Size Limits Enforced Client-Side (server should enforce >= these limits):
+  - General images       : 10 MB (10,485,760 bytes) — jpg, png, webp, gif
+  - Chat/message images  :  8 MB ( 8,388,608 bytes)
+  - Audio / Voice Notes  : 15 MB (15,728,640 bytes) — audio/mp4 (.m4a), audio/aac, audio/mpeg, audio/wav, audio/ogg
+  - Video                : 15 MB (15,728,640 bytes) — video/mp4, video/quicktime, video/webm, video/x-matroska
+  - Documents / Raw      : 15 MB (15,728,640 bytes) — pdf, md, txt, json, csv, zip, doc/docx, etc.
+
+2.1 Route Routing Rules on Android
+  - For `IMAGE`:
+      1) `POST /api/v1/uploads/images/sign`
+      2) Direct multipart `POST {uploadUrl}` to Cloudinary (form parts: `uploadFields` + `file`)
+      3) `POST /api/v1/uploads/images/complete`
+  - For `VIDEO`, `AUDIO` (Voice Notes), `DOCUMENT`:
+      1) `POST /api/v1/uploads/media/sign`  (falls back to `uploads/images/sign` ONLY on 404/405/501)
+      2) Direct multipart `POST {uploadUrl}` to Cloudinary
+      3) `POST /api/v1/uploads/media/complete` (falls back to `uploads/images/complete` on 404/405/501)
+
+  CRITICAL CLOUDINARY RESOURCE_TYPE MAPPING:
+  The app sends `"resourceType"` in the sign request:
+    - `"image"` -> sign with Cloudinary `https://api.cloudinary.com/v1_1/<cloud>/image/upload`
+    - `"video"` -> for BOTH video AND audio/voice notes! Cloudinary treats audio (.m4a/.mp3/.aac/.wav/.ogg) under `resource_type: "video"`, so `uploadUrl` MUST be `https://api.cloudinary.com/v1_1/<cloud>/video/upload`!
+    - `"raw"`   -> for documents (`pdf`, `md`, `zip`, `json`, etc.), so `uploadUrl` MUST be `https://api.cloudinary.com/v1_1/<cloud>/raw/upload`!
+  Do NOT hardcode `/image/upload` on `/uploads/media/sign`, or Cloudinary will reject audio/video/PDF bytes with 400 Unsupported File!
+
+2.2 Endpoint: POST /api/v1/uploads/media/sign  (and POST /api/v1/uploads/images/sign)
+Auth: Required (`Authorization: Bearer <FIREBASE_ID_TOKEN>`)
+Request Body (`ImageSignRequestDto`):
+  {
+    "purpose": "post_audio",
+    "contentType": "audio/mp4",
+    "sizeBytes": 48291,
+    "checksum": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "fileName": "voice_note_1733550000.m4a",
+    "resourceType": "video"
+  }
+Possible `purpose` values sent by the app:
+  - Profile / Entity art : `avatar`, `cover`, `post`, `project`, `community`
+  - Posts                : `post`, `post_video`, `post_audio`, `post_document`
+  - Comments / Replies   : `comment_image`, `comment_video`, `comment_audio`, `comment_document`
+  - Direct Chat Messages : `chat_image`, `chat_video`, `chat_audio`, `chat_document`
+  - Project Discussions  : `project_discussion_image`, `project_discussion_video`,
+                           `project_discussion_audio`, `project_discussion_document`
+  - Project Updates      : `project_update_image`, `project_update_video`,
+                           `project_update_audio`, `project_update_document`
+  - Project Resources    : `project_document`
+
+Expected Response `data` (`ImageSignResponseDto`):
+  {
+    "assetId": "ast_01J...",
+    "uploadUrl": "https://api.cloudinary.com/v1_1/<cloud_name>/video/upload",
+    "uploadFields": {
+      "api_key": "<CLOUDINARY_API_KEY>",
+      "timestamp": "1733550000",
+      "signature": "<cloudinary_sha1_signature>",
+      "folder": "devsphere/audio",
+      "public_id": "ast_01J..."
+    },
+    "publicDeliveryUrl": "https://res.cloudinary.com/<cloud_name>/video/upload/devsphere/audio/ast_01J....m4a",
+    "expiresAt": "2026-12-07T12:15:00Z",
+    "maxBytes": 15728640
+  }
+NOTE: Every key inside `uploadFields` is added directly to Cloudinary's multipart POST.
+Make sure the Cloudinary server signature is computed over the exact signed parameters
+sent in `uploadFields` (excluding `file`, `api_key`, `resource_type`, `cloud_name`).
+
+2.3 Endpoint: POST /api/v1/uploads/media/complete (and POST /api/v1/uploads/images/complete)
+Auth: Required
+Request Body (`ImageCompleteRequestDto`):
+  {
+    "assetId": "ast_01J...",
+    "providerAssetId": "devsphere/audio/ast_01J...",
+    "secureUrl": "https://res.cloudinary.com/<cloud_name>/video/upload/v1733550000/devsphere/audio/ast_01J....m4a"
+  }
+Expected Response `data` (`ImageCompleteResponseDto`):
+  {
+    "assetId": "ast_01J...",
+    "status": "ready",
+    "url": "https://res.cloudinary.com/<cloud_name>/video/upload/v1733550000/devsphere/audio/ast_01J....m4a"
+  }
+
+2.4 Endpoint: DELETE /api/v1/uploads/images/{assetId}
+Auth: Required (owner check)
+Expected Response `data`: { "ok": true, "deleted": true }
+
+2.5 Voice Note & Rich Attachment Payload Contract Across Domain Endpoints
+When creating Posts, Comments, Replies, Chat Messages, Project Discussions,
+Project Updates, or Project Resources, the Android app uploads attachments via
+Step 2.2-2.3 first and then sends BOTH asset IDs AND full metadata (`MediaAttachmentDto`):
+
+Schema of `MediaAttachmentDto` (sent & expected back on responses):
+  {
+    "id": "ast_01J...",
+    "url": "https://res.cloudinary.com/...",
+    "thumbnailUrl": "https://...|null",
+    "width": 1080,
+    "height": 720,
+    "altText": "string|null",
+    "mimeType": "audio/mp4",
+    "fileName": "voice_note_1733550000.m4a",
+    "sizeBytes": 48291,
+    "mediaType": "image|video|audio|document",
+    "durationMs": 14250,
+    "waveform": [0.12, 0.38, 0.74, 0.91, 0.52, ...]
+  }
+CRITICAL FOR VOICE NOTES:
+Store and return `mediaType: "audio"`, `mimeType`, `fileName`, `sizeBytes`,
+`durationMs` (Long milliseconds), and `waveform` (array of ~24–48 floats in 0.0..1.0)!
+If the backend drops `durationMs` or `waveform` when saving to Firestore, other users
+viewing the post/comment/chat/discussion will see 0:00 duration or a flat waveform.
+
+Updated Domain Endpoints Supporting `attachments[]` + `attachmentAssetIds[]`:
+  1) `POST /api/v1/posts` (and `POST /api/v1/communities/{communityId}/posts`)
+     Request (`PostCreateRequestDto`):
+     {
+       "text": "Voice walkthrough of our new auth flow",
+       "imageAssetIds": ["ast_img1"],
+       "attachmentAssetIds": ["ast_img1", "ast_voice1", "ast_doc1"],
+       "attachments": [ MediaAttachmentDto, ... ],
+       "visibility": "public|followers|community",
+       "mentions": ["handle1"]
+     }
+     Response `data` (`PostDto`):
+       Must return BOTH `"images": [...]` (for image items) AND `"attachments": [MediaAttachmentDto, ...]`
+       containing all images, videos, audio/voice notes, and documents!
+
+  2) `POST /api/v1/posts/{postId}/comments` & `POST /api/v1/comments/{commentId}/replies`
+     Request (`TextRequestDto`):
+     {
+       "text": "Listen to this quick note",
+       "mentions": ["handle1"],
+       "attachmentAssetIds": ["ast_voice1"],
+       "attachments": [ MediaAttachmentDto, ... ]
+     }
+     Response `data` (`CommentDto`):
+       Include `"attachments": [MediaAttachmentDto, ...]` on comment & nested `replies`.
+
+  3) `POST /api/v1/conversations/{conversationId}/messages`
+     Request (`MessageCreateRequestDto`):
+     {
+       "text": "", // may be empty if sending pure voice note / image / file!
+       "imageAssetIds": ["ast_img1"],
+       "attachmentAssetIds": ["ast_voice1"],
+       "attachments": [ MediaAttachmentDto, ... ],
+       "replyToMessageId": "msg_0|null",
+       "replyToSenderName": "Alex|null",
+       "replyToText": "Previous message|null",
+       "clientMessageId": "<UUID>"
+     }
+     IMPORTANT SERVER VALIDATIONS:
+     - Allow `text` to be empty `""` as long as `attachments` / `attachmentAssetIds` / `imageAssetIds` is non-empty!
+     - Deduplicate on `clientMessageId` per `conversationId` for idempotent Outbox retries.
+     - Persist & return `replyToMessageId`, `replyToSenderName`, `replyToText`, `attachments[]`,
+       and `clientMessageId` in `ChatMessageDto` and in `GET conversations/{id}/messages`.
+
+  4) `POST /api/v1/projects/{projectId}/discussions` and `POST /api/v1/projects/{projectId}/updates`
+     Request (`ProjectDiscussionRequestDto`):
+     {
+       "text": "Architecture voice update",
+       "imageAssetIds": ["ast_img1"],
+       "attachmentAssetIds": ["ast_voice1", "ast_pdf1"],
+       "attachments": [ MediaAttachmentDto, ... ],
+       "type": "question|progress|announcement"
+     }
+     Response `data` (`ProjectDiscussionItemDto`):
+       Include both `"images": [...]` and `"attachments": [MediaAttachmentDto, ...]`.
+
+  5) `POST /api/v1/projects/{projectId}/resources`
+     Request (`ProjectResourceRequestDto`):
+     {
+       "title": "Q4 Architecture Spec",
+       "url": "https://docs.google.com/document/d/... OR https://res.cloudinary.com/...",
+       "description": "Linked from Google Drive|null",
+       "type": "docs|repo|design|other",
+       "attachmentAssetId": "ast_doc1|null",
+       "fileName": "Architecture.pdf|null",
+       "mimeType": "application/pdf|null",
+       "sizeBytes": 182400
+     }
+     Response `data` (`ProjectResourceDto`):
+     {
+       "id": "res_1",
+       "title": "...",
+       "url": "...",
+       "description": "...",
+       "type": "docs",
+       "fileName": "Architecture.pdf|null",
+       "mimeType": "application/pdf|null",
+       "sizeBytes": 182400,
+       "createdAt": "ISO-8601"
+     }
+
+================================================================================
+3. GITHUB OAUTH INTEGRATION & ENCRYPTED TOKEN STORAGE
+================================================================================
+Source in app: `DevSphereApiService.kt`, `ApiDtos.kt`, `IntegrationSettingsScreens.kt`
+
+All user GitHub OAuth access tokens MUST be encrypted at rest on the server
+(e.g. AES-256-GCM encrypted using `INTEGRATION_TOKEN_ENCRYPTION_KEY`) and keyed by
+the authenticated Firebase user's `uid` in Firestore (`user_integrations/{uid}_github`).
+Never expose GitHub OAuth `client_secret` or raw GitHub tokens to the mobile app.
+
+3.1 Recommended GitHub OAuth App Scopes
+  Request scopes: `repo`, `workflow`, `read:user`, `user:email`
+  (`workflow` is mandatory for `.github/workflows/*.yml` commits and workflow dispatch!)
+
+3.2 POST /api/v1/integrations/github/start
+Auth: Required
+Request (`GitHubOAuthStartRequestDto`):
+  {
+    "returnUri": "devsphere://integrations/github/callback"
+  }
+Server Logic:
+  1. Generate cryptographically random `state`, store `{ uid, returnUri, createdAt, expiresAt (+10m) }`
+     in Firestore collection `oauth_states/{state}`.
+  2. Build GitHub authorize URL:
+     `https://github.com/login/oauth/authorize?client_id=${GITHUB_CLIENT_ID}&redirect_uri=${GITHUB_CALLBACK_URL}&scope=${encodeURIComponent("repo workflow read:user user:email")}&state=${state}`
+Expected Response `data` (`GitHubOAuthStartResponseDto`):
+  {
+    "authorizeUrl": "https://github.com/login/oauth/authorize?...",
+    "state": "gh_st_abc123",
+    "scopes": ["repo", "workflow", "read:user", "user:email"]
+  }
+
+3.3 GET /api/v1/integrations/github/oauth-callback (Public Browser Redirect Route)
+Auth: None (called by user's Chrome Custom Tab after GitHub consent)
+Query: `?code=...&state=...` OR `?error=access_denied&error_description=...&state=...`
+Server Logic:
+  Look up `returnUri` from `oauth_states/{state}` (fallback `devsphere://integrations/github/callback`)
+  and HTTP 302 redirect (plus HTML fallback link) to:
+    - On success: `${returnUri}?code=${code}&state=${state}&status=ok`
+    - On cancel/error: `${returnUri}?error=${error}&state=${state}&status=error`
+
+3.4 POST /api/v1/integrations/github/complete
+Auth: Required
+Request (`GitHubOAuthCompleteRequestDto`):
+  {
+    "code": "github_oauth_code",
+    "state": "gh_st_abc123"
+  }
+Server Logic:
+  1. Verify `oauth_states/{state}` exists, belongs to `req.uid`, is unconsumed, and not expired.
+     Delete/mark `state` consumed.
+  2. Exchange `code` at `https://github.com/login/oauth/access_token` (`Accept: application/json`)
+     with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
+  3. Call `GET https://api.github.com/user` with the access token.
+  4. Encrypt `access_token` and save under `user_integrations/{uid}_github`.
+Expected Response `data` (`GitHubIntegrationStatusDto`):
+  {
+    "connected": true,
+    "username": "octocat",
+    "displayName": "The Octocat",
+    "avatarUrl": "https://avatars.githubusercontent.com/u/...",
+    "scopes": ["repo", "workflow", "read:user", "user:email"],
+    "connectedAt": "2026-12-07T12:00:00Z"
+  }
+
+3.5 GET /api/v1/integrations/github/status
+Auth: Required
+Expected Response `data` (`GitHubIntegrationStatusDto`):
+  Same object as above (`connected: false` with empty fields if not connected).
+
+3.6 DELETE /api/v1/integrations/github
+Auth: Required
+Server Logic: Revoke token (best-effort) & delete `user_integrations/{uid}_github`.
+Expected Response `data`:
+  { "ok": true, "message": "GitHub integration disconnected." }
+
+================================================================================
+4. GIT & PULL REQUEST BACKEND PROXY (/api/v1/integrations/github/repos/*)
+================================================================================
+Source in app: `GitHubGitClient.kt`, `GitHubImportManager.kt`
+
+All endpoints below require `Authorization: Bearer <FIREBASE_ID_TOKEN>`.
+The server looks up the caller's decrypted GitHub OAuth token from
+`user_integrations/{uid}_github`. If missing, return HTTP 401/403 with
+`error.code = "GITHUB_NOT_CONNECTED"`.
+If GitHub rejects the OAuth token (401), mark connection invalid and return HTTP 401
+with `error.code = "GITHUB_AUTH_EXPIRED"`.
+
+4.1 POST /api/v1/integrations/github/repos  (Create Repository)
+Proxies: `POST https://api.github.com/user/repos`
+Request:
+  {
+    "name": "my-new-app",
+    "description": "Created from DevSphere IDE",
+    "private": false,
+    "autoInit": true
+  }
+Expected Response `data`:
+  {
+    "repo": {
+      "id": 12345678,
+      "full_name": "octocat/my-new-app",
+      "name": "my-new-app",
+      "default_branch": "main",
+      "private": false,
+      "updated_at": "2026-12-07T12:00:00Z"
+    }
+  }
+
+4.2 POST /api/v1/integrations/github/repos/{owner}/{repo}/branches  (Create Branch)
+Proxies: GitHub `GET /git/ref/heads/{fromBranch}` -> `POST /git/refs`
+Request:
+  {
+    "branch": "feature/voice-notes",
+    "fromBranch": "main"
+  }
+Expected Response `data`:
+  { "branch": "feature/voice-notes" }
+
+4.3 POST /api/v1/integrations/github/repos/{owner}/{repo}/branches/rename
+Proxies: `POST https://api.github.com/repos/{owner}/{repo}/branches/{oldBranch}/rename`
+Request:
+  {
+    "oldBranch": "feature/old",
+    "newBranch": "feature/new"
+  }
+Expected Response `data`:
+  { "branch": "feature/new" }
+
+4.4 GET /api/v1/integrations/github/repos/{owner}/{repo}/commits?sha={branchOrSha}
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/commits?sha={sha}&per_page=25`
+Expected Response `data`:
+  {
+    "commits": [
+      {
+        "sha": "abc123def456...",
+        "message": "feat: add voice notes",
+        "authorName": "octocat",
+        "dateIso": "2026-12-07T12:00:00Z",
+        "htmlUrl": "https://github.com/owner/repo/commit/abc123def456"
+      }
+    ]
+  }
+  (Note: `GitHubGitClient.parseCommitJson` accepts EITHER the normalized flat keys
+   above OR GitHub's native `{ sha, html_url, commit: { message, author: { name, date } } }`.)
+
+4.5 GET /api/v1/integrations/github/repos/{owner}/{repo}/compare?base={baseRef}&head={headRef}
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/compare/{base}...{head}`
+Expected Response `data`:
+  {
+    "status": "ahead",
+    "aheadBy": 2,
+    "behindBy": 0,
+    "total_commits": 2,
+    "files": [
+      {
+        "filename": "app/Main.kt",
+        "status": "modified",
+        "additions": 14,
+        "deletions": 3,
+        "patch": "@@ -10,3 +10,14 @@ ..."
+      }
+    ]
+  }
+
+4.6 POST /api/v1/integrations/github/repos/{owner}/{repo}/commit  (Multi-File Commit & Push)
+Server security rule: Reject or strip `.env`, `.env.*`, and `.git/*` paths before writing!
+Proxies GitHub Git Data API sequence:
+  1) Read branch ref (`GET /git/ref/heads/{branch}`); if empty repo (404/409), seed via
+     `PUT /contents/{firstFile.path}` first to obtain initial commit SHA.
+  2) Read base tree SHA (`GET /git/commits/{parentSha}`).
+  3) Create tree (`POST /git/trees` with `base_tree` + `{ path, mode: "100644", type: "blob", content }`).
+  4) Create commit (`POST /git/commits` with `message`, `tree`, `parents`).
+  5) Update ref (`PATCH /git/refs/heads/{branch}` with `sha`, `force: false`).
+Request:
+  {
+    "branch": "main",
+    "message": "Update files from DevSphere IDE",
+    "files": [
+      { "path": "src/main.kt", "content": "fun main() { ... }" }
+    ]
+  }
+Expected Response `data`:
+  {
+    "commit": {
+      "sha": "new_commit_sha",
+      "message": "Update files from DevSphere IDE",
+      "authorName": "octocat",
+      "dateIso": "2026-12-07T12:05:00Z",
+      "htmlUrl": "https://github.com/owner/repo/commit/new_commit_sha"
+    }
+  }
+
+4.7 GET /api/v1/integrations/github/repos/{owner}/{repo}/archive?ref={branch}  (Clone / Pull ZIP)
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/zipball/{ref}` (follow 302 redirect)
+IMPORTANT: Do NOT wrap in JSON envelope! Return the RAW ZIP binary stream:
+  Status: `200 OK`
+  Content-Type: `application/zip`
+  Body: Raw `.zip` bytes streamed directly to the Android app.
+
+4.8 GET /api/v1/integrations/github/repos/{owner}/{repo}/pulls?state={open|closed|all}
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/pulls?state={state}&per_page=25`
+Expected Response `data`:
+  {
+    "pullRequests": [
+      {
+        "number": 42,
+        "title": "Add Google Drive sync",
+        "state": "open",
+        "authorLogin": "octocat",
+        "headBranch": "feature/drive",
+        "baseBranch": "main",
+        "htmlUrl": "https://github.com/owner/repo/pull/42",
+        "draft": false,
+        "updatedAt": "2026-12-07T12:00:00Z"
+      }
+    ]
+  }
+
+4.9 GET /api/v1/integrations/github/repos/{owner}/{repo}/pulls/{prNumber}/files
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/pulls/{prNumber}/files?per_page=50`
+Expected Response `data`:
+  {
+    "files": [
+      {
+        "filename": "src/App.kt",
+        "status": "modified",
+        "additions": 20,
+        "deletions": 5,
+        "patch": "@@ ..."
+      }
+    ]
+  }
+
+4.10 POST /api/v1/integrations/github/repos/{owner}/{repo}/pulls/{prNumber}/reviews
+Proxies: `POST https://api.github.com/repos/{owner}/{repo}/pulls/{prNumber}/reviews`
+Request:
+  {
+    "event": "APPROVE|COMMENT|REQUEST_CHANGES",
+    "body": "Optional review comment"
+  }
+Expected Response `data`:
+  { "ok": true, "event": "APPROVE" }
+
+================================================================================
+5. GITHUB ACTIONS CI/CD PROXY (/api/v1/github-actions/*)
+================================================================================
+Source in app: `GitHubActionsClient.kt`
+
+Auth: All endpoints require `Authorization: Bearer <FIREBASE_ID_TOKEN>`.
+Credential Lookup Order on Server:
+  1) Use the signed-in user's connected GitHub OAuth token (`user_integrations/{uid}_github`).
+  2) Optionally fall back to `process.env.GITHUB_PROXY_PAT` ONLY if explicitly intended
+     for shared demo repos (otherwise return `401 GITHUB_NOT_CONNECTED`).
+
+5.1 GET /api/v1/github-actions/account
+Proxies: `GET https://api.github.com/user`
+Expected Response `data`:
+  {
+    "login": "octocat",
+    "name": "The Octocat",
+    "avatarUrl": "https://avatars.githubusercontent.com/...",
+    "scopes": "repo, workflow, read:user"
+  }
+
+5.2 GET /api/v1/github-actions/repos
+Proxies: `GET https://api.github.com/user/repos?sort=updated&per_page=30&affiliation=owner,collaborator,organization_member`
+Expected Response `data`:
+  {
+    "repos": [
+      {
+        "id": 12345,
+        "full_name": "owner/repo",
+        "name": "repo",
+        "default_branch": "main",
+        "private": false,
+        "updated_at": "2026-12-07T12:00:00Z"
+      }
+    ]
+  }
+
+5.3 GET /api/v1/github-actions/repos/{owner}/{repo}/branches
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/branches?per_page=30`
+Expected Response `data`:
+  {
+    "branches": ["main", "develop", "feature/ui"]
+  }
+
+5.4 GET /api/v1/github-actions/repos/{owner}/{repo}/workflows
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/actions/workflows`
+Expected Response `data`:
+  {
+    "workflows": [
+      {
+        "id": 987654,
+        "name": "Android Debug APK",
+        "path": ".github/workflows/android-apk.yml",
+        "state": "active"
+      }
+    ]
+  }
+
+5.5 POST /api/v1/github-actions/workflows/commit
+Proxies: `GET /contents/{path}?ref={branch}` (fetch `sha` if updating) -> `PUT /contents/{path}` (base64 content)
+Request:
+  {
+    "repoFullName": "owner/repo",
+    "branch": "main",
+    "path": ".github/workflows/android-apk.yml",
+    "yamlContent": "name: Android Build\non:\n  workflow_dispatch:\n...",
+    "message": "Add Android Debug APK workflow via DevSphere"
+  }
+Expected Response `data`:
+  { "path": ".github/workflows/android-apk.yml", "committed": true }
+
+5.6 POST /api/v1/github-actions/dispatch
+Proxies: `POST https://api.github.com/repos/{repoFullName}/actions/workflows/{workflowId}/dispatches`
+Request:
+  {
+    "repoFullName": "owner/repo",
+    "workflowId": "987654",
+    "ref": "main",
+    "inputs": { "buildType": "debug" }
+  }
+Expected Response `data`:
+  { "dispatched": true }
+
+5.7 GET /api/v1/github-actions/repos/{owner}/{repo}/runs
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/actions/runs?per_page=15`
+Expected Response `data`:
+  {
+    "runs": [
+      {
+        "id": 11223344,
+        "name": "Android Debug APK",
+        "workflow_id": 987654,
+        "status": "completed",
+        "conclusion": "success",
+        "head_branch": "main",
+        "event": "workflow_dispatch",
+        "run_number": 7,
+        "html_url": "https://github.com/owner/repo/actions/runs/11223344",
+        "created_at": "2026-12-07T11:50:00Z",
+        "updated_at": "2026-12-07T11:55:00Z"
+      }
+    ]
+  }
+
+5.8 GET /api/v1/github-actions/repos/{owner}/{repo}/runs/{runId}/logs
+Proxies: `GET /actions/runs/{runId}/jobs` and fetches logs (`GET /actions/jobs/{jobId}/logs`, up to first 3 jobs).
+Expected Response `data`:
+  {
+    "jobs": [
+      {
+        "id": 556677,
+        "name": "build-apk",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          { "name": "Checkout", "status": "completed", "conclusion": "success" },
+          { "name": "Build Debug APK", "status": "completed", "conclusion": "success" }
+        ]
+      }
+    ],
+    "logs": "=== build-apk (success) ===\n> Task :app:assembleDebug\nBUILD SUCCESSFUL..."
+  }
+
+5.9 POST /api/v1/github-actions/runs/{runId}/{action}
+Path `{action}`: `cancel` or `rerun`
+Proxies: `POST https://api.github.com/repos/{repoFullName}/actions/runs/{runId}/{action}`
+Request:
+  {
+    "repoFullName": "owner/repo",
+    "action": "cancel|rerun"
+  }
+Expected Response `data`:
+  { "ok": true, "action": "cancel|rerun" }
+
+5.10 GET /api/v1/github-actions/repos/{owner}/{repo}/runs/{runId}/artifacts
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/actions/runs/{runId}/artifacts`
+Expected Response `data`:
+  {
+    "artifacts": [
+      {
+        "id": 445566,
+        "name": "app-debug-apk",
+        "size_in_bytes": 18432100,
+        "expired": false,
+        "archive_download_url": "https://api.github.com/repos/owner/repo/actions/artifacts/445566/zip",
+        "created_at": "2026-12-07T11:55:00Z"
+      }
+    ]
+  }
+
+5.11 GET /api/v1/github-actions/repos/{owner}/{repo}/artifacts/{artifactId}/zip
+Proxies: `GET https://api.github.com/repos/{owner}/{repo}/actions/artifacts/{artifactId}/zip` (follow GitHub 302 Azure Blob redirect server-side)
+IMPORTANT: Do NOT wrap in JSON! Stream the RAW ZIP binary response (`Content-Type: application/zip`, `200 OK`) directly to the Android client so `GitHubActionsClient` can unpack the `.apk`/`.aab` and verify its ZIP magic bytes and SHA-256.
+
+================================================================================
+6. CLOUD SANDBOX PROXY — DAYTONA & E2B (/api/v1/cloud/*)
+================================================================================
+Source in app: `BackendCloudProxyClient.kt`
+Supported `providerId` / `provider` values: `"daytona"` | `"e2b"`
+Auth: Required (`Authorization: Bearer <FIREBASE_ID_TOKEN>`)
+Timeout Note: Mobile client sets readTimeout = 120s, callTimeout = 180s.
+
+CRITICAL: Keep `DAYTONA_API_KEY` and `E2B_API_KEY` server-side in env variables!
+Track sandbox ownership in Firestore (`cloud_sandboxes/{sandboxId}` with `ownerUid`)
+so a user can only read/sync/exec/control/delete sandboxes they own!
+
+6.1 GET /api/v1/cloud/providers/{providerId}/health
+NOTE: App checks HTTP 404/501 as "Backend Route Pending".
+Expected Response `data`:
+  {
+    "connected": true,
+    "accountLabel": "DevSphere Cloud Sandbox",
+    "healthStatus": "Connected",
+    "message": "Daytona / E2B backend proxy is online.",
+    "limitationsNote": "Sandboxes auto-stop after inactivity.",
+    "sandboxes": [
+      {
+        "sandboxId": "sbx_123",
+        "status": "running|stopped|paused|creating|unknown",
+        "workingDir": "/workspace",
+        "runtimeImage": "node:20",
+        "cpuCores": 2,
+        "memoryMb": 2048,
+        "diskGb": 10,
+        "expiresAt": "2026-12-07T13:00:00Z|null",
+        "previewUrl": "https://...|null"
+      }
+    ],
+    "usage": {
+      "activeSandboxes": 1,
+      "maxSandboxes": 5,
+      "cpuUsedPercent": 12.5,
+      "memoryUsedMb": 512,
+      "storageUsedMb": 1024,
+      "creditsRemaining": "$10.00|null",
+      "billingNote": "Free tier quota|null"
+    }
+  }
+
+6.2 POST /api/v1/cloud/sandboxes
+Request:
+  {
+    "provider": "daytona|e2b",
+    "projectId": "ide_proj_1",
+    "projectName": "My App",
+    "runtimeImage": "node:20",   // optional
+    "autoStopMinutes": 15
+  }
+Expected Response `data`:
+  {
+    "sandbox": {
+      "sandboxId": "sbx_123",
+      "status": "running",
+      "workingDir": "/workspace",
+      "runtimeImage": "node:20",
+      "cpuCores": 2,
+      "memoryMb": 2048,
+      "diskGb": 10,
+      "expiresAt": "2026-12-07T12:15:00Z",
+      "previewUrl": "https://...|null"
+    }
+  }
+
+6.3 POST /api/v1/cloud/sandboxes/{sandboxId}/lifecycle
+Request:
+  {
+    "provider": "daytona|e2b",
+    "projectId": "ide_proj_1",
+    "action": "start|stop|pause|resume|delete"
+  }
+Expected Response `data`:
+  - If `action == "delete"`: `{ "deleted": true, "sandboxId": "sbx_123" }`
+  - Otherwise: `{ "sandbox": { ...same Sandbox object... } }`
+
+6.4 POST /api/v1/cloud/sandboxes/{sandboxId}/files
+Request (up to 500 workspace files):
+  {
+    "provider": "daytona|e2b",
+    "projectId": "ide_proj_1",
+    "files": [
+      { "path": "package.json", "content": "{...}" },
+      { "path": "src/index.ts", "content": "console.log('hi')" }
+    ]
+  }
+Security Note: Normalize paths server-side and reject `..` directory traversal!
+Expected Response `data`:
+  {
+    "uploadedCount": 2,
+    "workingDir": "/workspace",
+    "message": "Synced 2 files to /workspace."
+  }
+
+6.5 POST /api/v1/cloud/sandboxes/{sandboxId}/exec
+Request:
+  {
+    "provider": "daytona|e2b",
+    "projectId": "ide_proj_1",
+    "command": "npm test",
+    "cwd": "/workspace",                // optional
+    "env": { "NODE_ENV": "test" }       // optional
+  }
+Expected Response `data`:
+  {
+    "stdout": "...",
+    "stderr": "",
+    "exitCode": 0,
+    "durationMs": 842,
+    "workingDir": "/workspace",
+    "previewUrl": "https://...|null",
+    "sessionExpired": false
+  }
+
+6.6 GET /api/v1/cloud/sandboxes/{sandboxId}/preview?provider={p}&projectId={id}&port={port}
+Expected Response `data`:
+  {
+    "previewUrl": "https://3000-sbx123.e2b.dev"
+  }
+
+================================================================================
+7. GOOGLE DRIVE & WORKSPACE INTEGRATION (/api/v1/integrations/google-drive/*)
+================================================================================
+Source in app: `DevSphereApiService.kt` (lines 837-920), `ApiDtos.kt` (lines 1293-1478),
+               `GoogleDriveRepository.kt`
+
+Required Google OAuth Scopes:
+  - `https://www.googleapis.com/auth/drive.file`
+  - `https://www.googleapis.com/auth/drive.readonly`
+  - `https://www.googleapis.com/auth/userinfo.email`
+  - `https://www.googleapis.com/auth/userinfo.profile`
+
+Google OAuth Important Setup (`access_type=offline`, `prompt=consent`):
+  Always request `access_type=offline` & `prompt=consent` on OAuth start so Google
+  issues a `refresh_token`. Store encrypted `access_token`, `refresh_token`, and
+  `expiry_date` in Firestore (`user_integrations/{uid}_google_drive`). Automatically
+  refresh expired access tokens on the server before calling Google Drive REST API v3.
+
+EXPIRED / REVOKED TOKEN ERROR CONTRACT:
+  If the user revoked access in Google Account Settings or Google returns `invalid_grant`:
+  Return HTTP `401` with `error.code = "GOOGLE_DRIVE_AUTH_EXPIRED"` (or any code containing
+  `AUTH_EXPIRED`, `REVOKED`, or `INVALID_GRANT`).
+  Android detects this automatically, marks `authExpired = true` locally, and shows
+  a "Reconnect Google Drive" banner instead of crashing or clearing local workspace files.
+
+7.1 POST /api/v1/integrations/google-drive/start
+Auth: Required
+Request (`GoogleDriveOAuthStartRequestDto`):
+  {
+    "returnUri": "devsphere://integrations/google-drive/callback",
+    "loginHint": "user@gmail.com|null"
+  }
+Server Logic:
+  Store `{ uid, returnUri, createdAt }` in `oauth_states/{state}` and construct Google
+  OAuth v2 URL (`https://accounts.google.com/o/oauth2/v2/auth`) with `access_type=offline`,
+  `include_granted_scopes=true`, `prompt=consent`, `response_type=code`.
+Expected Response `data` (`GoogleDriveOAuthStartResponseDto`):
+  {
+    "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth?...",
+    "state": "gd_st_abc123",
+    "scopes": [
+      "https://www.googleapis.com/auth/drive.file",
+      "https://www.googleapis.com/auth/drive.readonly",
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile"
+    ]
+  }
+
+7.2 GET /api/v1/integrations/google-drive/oauth-callback (Public Browser Redirect Route)
+Query: `?code=...&state=...` or `?error=...&state=...`
+302 Redirect (with HTML button fallback) to `${returnUri}?code=...&state=...` (or `&error=...`).
+
+7.3 POST /api/v1/integrations/google-drive/complete
+Auth: Required
+Request (`GoogleDriveOAuthCompleteRequestDto`):
+  {
+    "code": "4/0A...",
+    "state": "gd_st_abc123"
+  }
+Server Logic:
+  Verify `state`, exchange `code` at `https://oauth2.googleapis.com/token`, fetch userinfo
+  from `https://www.googleapis.com/oauth2/v2/userinfo`, encrypt tokens in Firestore.
+Expected Response `data` (`GoogleDriveIntegrationStatusDto`):
+  {
+    "connected": true,
+    "email": "user@gmail.com",
+    "displayName": "Alex Rivera",
+    "avatarUrl": "https://lh3.googleusercontent.com/...",
+    "scopes": ["..."],
+    "connectedAt": "2026-12-07T12:00:00Z",
+    "authExpired": false
+  }
+
+7.4 GET /api/v1/integrations/google-drive/status
+Auth: Required
+Expected Response `data` (`GoogleDriveIntegrationStatusDto`):
+  Same schema as above (`authExpired: true` if refresh token revoked).
+
+7.5 DELETE /api/v1/integrations/google-drive
+Auth: Required
+Server Logic: Call `https://oauth2.googleapis.com/revoke?token=...` (best-effort) & delete stored tokens.
+Expected Response `data`:
+  { "ok": true, "message": "Google Drive disconnected." }
+
+7.6 GET /api/v1/integrations/google-drive/files
+Auth: Required
+Query Params:
+  - `folderId` (optional, default `"root"`)
+  - `q`        (optional search text -> translate to Drive `name contains '...'`)
+  - `mimeType` (optional filter, e.g. `application/vnd.google-apps.folder`)
+  - `cursor`   (optional Drive `pageToken`)
+  - `limit`    (default `50`)
+Google Drive v3 API Call:
+  `GET https://www.googleapis.com/drive/v3/files` with `trashed = false` and `fields`:
+  `nextPageToken, files(id, name, mimeType, parents, size, modifiedTime, webViewLink, iconLink, shared, ownedByMe, owners(displayName,emailAddress), md5Checksum, capabilities(canEdit,canRename,canDelete,canShare,canDownload))`
+Expected Response `data` (`DriveFilesListDto`):
+  {
+    "items": [ DriveFileDto, ... ],
+    "nextCursor": "string|null",
+    "currentFolderId": "root",
+    "breadcrumbs": [
+      { "id": "root", "name": "My Drive" },
+      { "id": "fld_1", "name": "DevSphere Backups" }
+    ]
+  }
+Schema of `DriveFileDto`:
+  {
+    "id": "1AbCdEf...",
+    "name": "Architecture Doc",
+    "mimeType": "application/vnd.google-apps.document",
+    "isFolder": false,
+    "workspaceType": "docs",        // docs | sheets | slides | folder | file
+    "parentIds": ["root"],
+    "sizeBytes": 10240,
+    "modifiedTime": "2026-12-07T12:00:00Z",
+    "webViewLink": "https://docs.google.com/document/d/1AbCdEf.../edit",
+    "iconLink": "https://...",
+    "shared": false,
+    "ownedByMe": true,
+    "ownerName": "Alex Rivera",
+    "ownerEmail": "user@gmail.com",
+    "checksum": "md5_or_sha|null",
+    "capabilities": {
+      "canEdit": true,
+      "canRename": true,
+      "canMove": true,
+      "canDelete": true,
+      "canShare": true,
+      "canDownload": true
+    }
+  }
+
+7.7 GET /api/v1/integrations/google-drive/files/{fileId}
+Auth: Required
+Expected Response `data`: `DriveFileDto`
+
+7.8 GET /api/v1/integrations/google-drive/files/{fileId}/content?exportMimeType={optional}
+Auth: Required
+Server Logic:
+  - For Google Workspace files (`application/vnd.google-apps.document|spreadsheet|presentation`):
+    Export via `GET /drive/v3/files/{fileId}/export?mimeType={exportMimeType || text/plain or text/csv}`
+    and return `textContent`.
+  - For regular text/code files (`text/*`, `application/json`, `application/xml`, `.kt`, `.ts`, etc.):
+    Download via `GET /drive/v3/files/{fileId}?alt=media` (cap preview e.g. at 512 KB, setting
+    `previewTruncated: true` if larger) and return UTF-8 `textContent`.
+  - For binary files (PDF, images, archives): return `downloadUrl` / `webViewLink` with `textContent: null`.
+Expected Response `data` (`DriveFileContentDto`):
+  {
+    "id": "1AbCdEf...",
+    "name": "Architecture Doc",
+    "mimeType": "text/plain",
+    "textContent": "# Architecture\n...",
+    "downloadUrl": "https://...|null",
+    "webViewLink": "https://docs.google.com/document/d/.../edit",
+    "previewTruncated": false,
+    "modifiedTime": "2026-12-07T12:00:00Z"
+  }
+
+7.9 POST /api/v1/integrations/google-drive/files  (Create Folder or Google Doc/Sheet/Slide)
+Auth: Required
+Request (`DriveCreateItemRequestDto`):
+  {
+    "name": "Design Notes",
+    "mimeType": "application/vnd.google-apps.document",
+    // Examples sent by app:
+    //   Folder : "application/vnd.google-apps.folder"
+    //   Doc    : "application/vnd.google-apps.document"
+    //   Sheet  : "application/vnd.google-apps.spreadsheet"
+    //   Slides : "application/vnd.google-apps.presentation"
+    //   Text   : "text/plain" or "text/markdown"
+    "parentFolderId": "fld_1|null",
+    "initialContent": "# Design Notes\n...",   // optional initial body text
+    "workspaceKind": "docs|sheets|slides|folder|file|null"
+  }
+Expected Response `data`: `DriveFileDto` (with `webViewLink` populated!)
+
+7.10 POST /api/v1/integrations/google-drive/files/upload  (Upload Workspace File or Asset to Drive)
+Auth: Required
+Request (`DriveUploadFileRequestDto`):
+  {
+    "name": "Main.kt",
+    "mimeType": "text/plain",
+    "parentFolderId": "fld_1|null",
+    "textContent": "package com.example\n...", // mutually exclusive with contentBase64
+    "contentBase64": null,                     // used for binary files
+    "overwriteExistingId": "fileId|null"       // if set, PATCH/update media content of existing file!
+  }
+Expected Response `data`: `DriveFileDto`
+
+7.11 PATCH /api/v1/integrations/google-drive/files/{fileId}  (Rename / Move File or Folder)
+Auth: Required
+Request (`DriveUpdateItemRequestDto`):
+  {
+    "name": "Renamed.kt",             // optional
+    "addParentId": "fld_dest",        // optional
+    "removeParentId": "fld_old"       // optional
+  }
+Proxies: `PATCH https://www.googleapis.com/drive/v3/files/{fileId}?addParents=...&removeParents=...`
+Expected Response `data`: `DriveFileDto`
+
+7.12 DELETE /api/v1/integrations/google-drive/files/{fileId}
+Auth: Required
+Proxies: Move to trash (`PATCH { trashed: true }`) or delete (`DELETE /drive/v3/files/{fileId}`).
+Expected Response `data`: `{ "ok": true, "deleted": true }`
+
+7.13 GET /api/v1/integrations/google-drive/files/{fileId}/permissions
+Auth: Required
+Proxies: `GET https://www.googleapis.com/drive/v3/files/{fileId}/permissions?fields=permissions(id,role,type,emailAddress,displayName)`
+Expected Response `data` (`DrivePermissionsListDto`):
+  {
+    "items": [
+      {
+        "id": "perm_1",
+        "role": "owner|writer|commenter|reader",
+        "type": "user|group|domain|anyone",
+        "emailAddress": "colleague@gmail.com|null",
+        "displayName": "Colleague|null"
+      }
+    ],
+    "webViewLink": "https://drive.google.com/file/d/.../view",
+    "shared": true
+  }
+
+7.14 POST /api/v1/integrations/google-drive/files/{fileId}/permissions
+Auth: Required
+Request (`DriveSharePermissionRequestDto`):
+  {
+    "emailAddress": "teammate@gmail.com|null",  // omit/null when type == "anyone"
+    "role": "reader|commenter|writer",
+    "type": "user|anyone"
+  }
+Proxies: `POST https://www.googleapis.com/drive/v3/files/{fileId}/permissions`
+Expected Response `data`: Updated `DrivePermissionsListDto` (`items`, `webViewLink`, `shared`).
+
+7.15 GET /api/v1/integrations/google-drive/backups?projectId={optional}&folderId={optional}
+Auth: Required
+Server Logic:
+  Query Firestore `drive_backups` where `uid == req.uid` (and optional `projectId` / `folderId`),
+  ordered by `createdAt desc`.
+Expected Response `data` (`DriveBackupsListDto`):
+  {
+    "items": [ DriveBackupSummaryDto, ... ]
+  }
+
+7.16 POST /api/v1/integrations/google-drive/backups  (Backup IDE Workspace Project to Google Drive)
+Auth: Required
+Security Rules on Server:
+  - Always exclude/reject any file matching `.env`, `.env.*`, `*.keystore`, `*.jks`,
+    `google-services.json`, or `service-account*.json`.
+Request (`DriveBackupUploadRequestDto`):
+  {
+    "projectId": "ide_proj_1",
+    "projectName": "DevSphere Demo",
+    "folderId": "fld_backups|null",       // if null, server auto-creates/reuses "DevSphere Backups" folder in Drive
+    "backupName": "DevSphere-Demo-2026-12-07.devsphere-backup.json",
+    "overwriteBackupId": "bkp_1|null",
+    "triggerType": "manual|auto",
+    "fileCount": 14,
+    "excludedSecretCount": 1,
+    "files": [
+      {
+        "path": "app/src/Main.kt",
+        "content": "...",
+        "languageId": "kotlin",
+        "updatedAtMillis": 1733550000000
+      }
+    ]
+  }
+Server Logic:
+  1. Ensure destination Drive folder exists (`folderId` or create `"DevSphere Backups"`).
+  2. Serialize snapshot JSON (`{ projectId, projectName, backupName, createdAt, files }`) and
+     upload (or overwrite `driveFileId` if `overwriteBackupId` matches an existing backup) to
+     Google Drive as a `.devsphere-backup.json` file.
+  3. Record index metadata in Firestore `drive_backups/{backupId}` with `uid`, `projectId`,
+     `driveFileId`, `driveFolderId`, `driveFolderName`, `webViewLink`, `fileCount`,
+     `totalBytes`, `excludedSecretCount`, `triggerType`, `createdAt`.
+Expected Response `data` (`DriveBackupSummaryDto`):
+  {
+    "id": "bkp_01J...",
+    "projectId": "ide_proj_1",
+    "projectName": "DevSphere Demo",
+    "backupName": "DevSphere-Demo-2026-12-07.devsphere-backup.json",
+    "driveFileId": "1XyZ...",
+    "driveFolderId": "fld_backups",
+    "driveFolderName": "DevSphere Backups",
+    "webViewLink": "https://drive.google.com/file/d/1XyZ.../view",
+    "fileCount": 14,
+    "totalBytes": 42190,
+    "excludedSecretCount": 1,
+    "triggerType": "manual",
+    "createdAt": "2026-12-07T12:00:00Z"
+  }
+
+7.17 GET /api/v1/integrations/google-drive/backups/{backupId}  (Restore IDE Workspace Snapshot)
+Auth: Required
+Server Logic:
+  1. Verify ownership in `drive_backups/{backupId}` (`doc.uid == req.uid`).
+  2. Download snapshot JSON from Google Drive (`GET /drive/v3/files/{driveFileId}?alt=media`).
+Expected Response `data` (`DriveBackupRestoreDto`):
+  {
+    "backup": DriveBackupSummaryDto,
+    "files": [
+      {
+        "path": "app/src/Main.kt",
+        "content": "...",
+        "languageId": "kotlin",
+        "updatedAtMillis": 1733550000000
+      }
+    ]
+  }
+
+================================================================================
+8. APP SELF-UPDATE CONFIG CHECKLIST (GET /api/v1/app/config)
+================================================================================
+Source in app: `AppConfigDto`, `AppUpdateManager.kt`
+
+The app checks `/api/v1/app/config` for APK updates in addition to feature flags.
+Include these fields inside `data` on `GET /api/v1/app/config`:
+  {
+    "latestVersionName": "1.0.0",
+    "latestVersionCode": 1,
+    "minimumSupportedVersionCode": 1,
+    "forceUpdate": false,
+    "updateAvailable": false,
+    "downloadUrl": "https://devsphereio.netlify.app/downloads/devsphere-latest.apk",
+    "releaseNotes": "...",
+    "apkSha256": "<optional sha256>",
+    "apkSizeBytes": 0,
+    "publishedAt": "2026-12-07T12:00:00Z",
+    "updateMessage": null,
+    "minimumAppVersion": "1.0.0",
+    "latestAppVersion": "1.0.0",
+    "maintenanceMode": false,
+    "supportEmail": "support@devsphere.io",
+    "features": {
+      "messaging": true,
+      "push": true,
+      "projects": true,
+      "aiAssistant": true
+    },
+    "legalVersion": "2026-01"
+  }
+
+================================================================================
+9. REQUIRED FIRESTORE COLLECTIONS & ENVIRONMENT VARIABLES CHECKLIST
+================================================================================
+
+9.1 New Firestore Collections Needed on Backend
+  1. `oauth_states/{state}`
+     - Fields: `provider` (`"github"|"google-drive"`), `uid`, `returnUri`, `consumed` (bool),
+       `createdAt`, `expiresAt`. (TTL 10 minutes.)
+  2. `user_integrations/{uid}_github`
+     - Fields: `uid`, `username`, `displayName`, `avatarUrl`, `scopes[]`, `encryptedAccessToken`,
+       `connectedAt`, `updatedAt`.
+  3. `user_integrations/{uid}_google_drive`
+     - Fields: `uid`, `email`, `displayName`, `avatarUrl`, `scopes[]`, `encryptedAccessToken`,
+       `encryptedRefreshToken`, `tokenExpiryMs`, `authExpired`, `connectedAt`, `updatedAt`.
+  4. `drive_backups/{backupId}`
+     - Fields: `uid`, `projectId`, `projectName`, `backupName`, `driveFileId`, `driveFolderId`,
+       `driveFolderName`, `webViewLink`, `fileCount`, `totalBytes`, `excludedSecretCount`,
+       `triggerType`, `createdAt`.
+  5. `cloud_sandboxes/{sandboxId}`
+     - Fields: `sandboxId`, `ownerUid`, `provider` (`"daytona"|"e2b"`), `projectId`,
+       `runtimeImage`, `workingDir`, `status`, `expiresAt`, `createdAt`.
+  6. `uploaded_assets/{assetId}`
+     - Ensure fields store: `ownerUid`, `purpose`, `resourceType` (`image|video|raw`),
+       `mimeType`, `fileName`, `sizeBytes`, `checksum`, `status`, `url`, `providerAssetId`.
+  7. Existing social/chat collections (`posts`, `comments`, `messages`, `project_discussions`, `project_resources`):
+     - Ensure `attachments[]` persists full `MediaAttachmentDto` including `durationMs`
+       and `waveform[]` for voice notes, `mimeType`, `fileName`, `sizeBytes`, `mediaType`,
+       and `replyToMessageId`/`replyToSenderName`/`replyToText` on direct messages.
+
+9.2 Required Netlify / Next.js Server Environment Variables
+  # Firebase Admin SDK (Project: devsphere-7d5c7)
+  FIREBASE_PROJECT_ID=devsphere-7d5c7
+  FIREBASE_CLIENT_EMAIL=<firebase-adminsdk service account email>
+  FIREBASE_PRIVATE_KEY=<firebase-adminsdk private key>
+
+  # Cloudinary Signed Media Uploads
+  CLOUDINARY_CLOUD_NAME=<cloud_name>
+  CLOUDINARY_API_KEY=<api_key>
+  CLOUDINARY_API_SECRET=<api_secret>
+
+  # Encryption Key for Stored User OAuth Tokens (32-byte hex/base64 secret)
+  INTEGRATION_TOKEN_ENCRYPTION_KEY=<32-byte-secret>
+
+  # GitHub OAuth App (Scopes: repo workflow read:user user:email)
+  GITHUB_CLIENT_ID=<github_oauth_client_id>
+  GITHUB_CLIENT_SECRET=<github_oauth_client_secret>
+  GITHUB_OAUTH_REDIRECT_URI=https://devsphereio.netlify.app/api/v1/integrations/github/oauth-callback
+
+  # Google OAuth Web Client (Google Cloud Project 355802557492)
+  # Ensure Google Drive API is enabled in GCP project 355802557492 & redirect URI whitelisted!
+  GOOGLE_OAUTH_CLIENT_ID=355802557492-c5bft4kg9l7lr91lium5uecps58hiore.apps.googleusercontent.com
+  GOOGLE_OAUTH_CLIENT_SECRET=<google_web_client_secret>
+  GOOGLE_DRIVE_REDIRECT_URI=https://devsphereio.netlify.app/api/v1/integrations/google-drive/oauth-callback
+
+  # Cloud IDE Sandbox Providers (Server-side Proxy Mode)
+  DAYTONA_API_KEY=<daytona_api_key>
+  DAYTONA_API_URL=https://app.daytona.io/api
+  E2B_API_KEY=<e2b_api_key>
+
+  # Gemini AI Assistant (/api/v1/ai/*)
+  GEMINI_API_KEY=<gemini_api_key>
+
+  # Lipila Payments (if enabled)
+  LIPILA_API_KEY=<lipila_api_key>
+
+9.3 Google Cloud Console Checklist (Project 355802557492 / devsphere-7d5c7)
+  1. Enable **Google Drive API** (`drive.googleapis.com`) in Google Cloud Console.
+  2. In OAuth Consent Screen, add scopes:
+     `drive.file`, `drive.readonly`, `userinfo.email`, `userinfo.profile`.
+  3. Under Web Client `355802557492-c5bft4kg9l7lr91lium5uecps58hiore.apps.googleusercontent.com`,
+     add Authorized Redirect URI:
+     `https://devsphereio.netlify.app/api/v1/integrations/google-drive/oauth-callback`
+  4. In Firebase Authentication -> Sign-in method, ensure Email/Password is enabled and
+     Android package `com.aistudio.devsphere.kxmpzq` + App ID
+     `1:355802557492:android:5bdb2c346752134e41ee61` match `app/google-services.json`.
+
+================================================================================
+END OF SPECIFICATION
+================================================================================

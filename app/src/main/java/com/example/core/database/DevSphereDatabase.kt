@@ -35,8 +35,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     IdeApiRequestEntity::class,
     IdeCodeSnippetEntity::class,
     IdeSshProfileEntity::class,
+    DriveBackupRecordEntity::class,
+    DriveSyncBindingEntity::class,
+    DriveSyncFileStateEntity::class,
   ],
-  version = 8,
+  version = 9,
   exportSchema = false,
 )
 abstract class DevSphereDatabase : RoomDatabase() {
@@ -218,13 +221,86 @@ abstract class DevSphereDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS drive_backups (
+            id TEXT NOT NULL PRIMARY KEY,
+            projectId TEXT NOT NULL,
+            accountId TEXT NOT NULL,
+            projectName TEXT NOT NULL,
+            backupName TEXT NOT NULL,
+            driveFileId TEXT NOT NULL,
+            driveFolderId TEXT,
+            driveFolderName TEXT,
+            webViewLink TEXT,
+            fileCount INTEGER NOT NULL DEFAULT 0,
+            totalBytes INTEGER NOT NULL DEFAULT 0,
+            excludedSecretCount INTEGER NOT NULL DEFAULT 0,
+            triggerType TEXT NOT NULL DEFAULT 'manual',
+            status TEXT NOT NULL DEFAULT 'SUCCESS',
+            createdAtIso TEXT NOT NULL DEFAULT '',
+            createdAtMillis INTEGER NOT NULL DEFAULT 0
+          )
+          """.trimIndent(),
+        )
+        db.execSQL(
+          """
+          CREATE INDEX IF NOT EXISTS index_drive_backups_accountId_projectId_createdAtMillis
+          ON drive_backups (accountId, projectId, createdAtMillis)
+          """.trimIndent(),
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS drive_sync_bindings (
+            projectId TEXT NOT NULL PRIMARY KEY,
+            accountId TEXT NOT NULL,
+            driveFolderId TEXT NOT NULL,
+            driveFolderName TEXT NOT NULL,
+            selectedFoldersJson TEXT NOT NULL DEFAULT '[]',
+            lastSyncedAtMillis INTEGER NOT NULL DEFAULT 0,
+            lastSyncStatus TEXT NOT NULL DEFAULT 'Idle'
+          )
+          """.trimIndent(),
+        )
+        db.execSQL(
+          """
+          CREATE INDEX IF NOT EXISTS index_drive_sync_bindings_accountId
+          ON drive_sync_bindings (accountId)
+          """.trimIndent(),
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS drive_sync_file_states (
+            id TEXT NOT NULL PRIMARY KEY,
+            projectId TEXT NOT NULL,
+            accountId TEXT NOT NULL,
+            localPath TEXT NOT NULL,
+            driveFileId TEXT NOT NULL,
+            lastSyncedContentHash TEXT NOT NULL,
+            lastSyncedRemoteModified TEXT,
+            lastSyncedLocalUpdatedAtMillis INTEGER NOT NULL DEFAULT 0,
+            lastSyncedAtMillis INTEGER NOT NULL DEFAULT 0
+          )
+          """.trimIndent(),
+        )
+        db.execSQL(
+          """
+          CREATE INDEX IF NOT EXISTS index_drive_sync_file_states_projectId
+          ON drive_sync_file_states (projectId)
+          """.trimIndent(),
+        )
+      }
+    }
+
     fun build(context: Context): DevSphereDatabase =
       Room.databaseBuilder(
         context.applicationContext,
         DevSphereDatabase::class.java,
         "devsphere.db",
       )
-        .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+        .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
         .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
         .build()
   }

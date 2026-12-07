@@ -305,6 +305,48 @@ interface WorkspaceDao {
   @Query("DELETE FROM ide_ssh_profiles WHERE projectId = :projectId")
   suspend fun deleteSshProfilesForProject(projectId: String)
 
+  @Query("SELECT * FROM drive_backups WHERE accountId = :accountId ORDER BY createdAtMillis DESC")
+  fun observeDriveBackups(accountId: String): Flow<List<DriveBackupRecordEntity>>
+
+  @Query("SELECT * FROM drive_backups WHERE accountId = :accountId AND projectId = :projectId ORDER BY createdAtMillis DESC")
+  fun observeDriveBackupsForProject(accountId: String, projectId: String): Flow<List<DriveBackupRecordEntity>>
+
+  @Query("SELECT * FROM drive_backups WHERE accountId = :accountId AND projectId = :projectId ORDER BY createdAtMillis DESC")
+  suspend fun getDriveBackupsForProject(accountId: String, projectId: String): List<DriveBackupRecordEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertDriveBackup(backup: DriveBackupRecordEntity)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertDriveBackups(backups: List<DriveBackupRecordEntity>)
+
+  @Query("DELETE FROM drive_backups WHERE projectId = :projectId")
+  suspend fun deleteDriveBackupsForProject(projectId: String)
+
+  @Query("SELECT * FROM drive_sync_bindings WHERE projectId = :projectId LIMIT 1")
+  fun observeDriveSyncBinding(projectId: String): Flow<DriveSyncBindingEntity?>
+
+  @Query("SELECT * FROM drive_sync_bindings WHERE projectId = :projectId LIMIT 1")
+  suspend fun getDriveSyncBinding(projectId: String): DriveSyncBindingEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertDriveSyncBinding(binding: DriveSyncBindingEntity)
+
+  @Query("DELETE FROM drive_sync_bindings WHERE projectId = :projectId")
+  suspend fun deleteDriveSyncBinding(projectId: String)
+
+  @Query("SELECT * FROM drive_sync_file_states WHERE projectId = :projectId")
+  suspend fun getDriveSyncFileStates(projectId: String): List<DriveSyncFileStateEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertDriveSyncFileState(state: DriveSyncFileStateEntity)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertDriveSyncFileStates(states: List<DriveSyncFileStateEntity>)
+
+  @Query("DELETE FROM drive_sync_file_states WHERE projectId = :projectId")
+  suspend fun deleteDriveSyncFileStates(projectId: String)
+
   @Transaction
   suspend fun upsertProjectWithFiles(project: WorkspaceProjectEntity, files: List<WorkspaceFileEntity>) {
     upsertProject(project)
@@ -318,6 +360,9 @@ interface WorkspaceDao {
     clearBuildArtifacts(projectId)
     deleteApiRequestsForProject(projectId)
     deleteSshProfilesForProject(projectId)
+    deleteDriveBackupsForProject(projectId)
+    deleteDriveSyncBinding(projectId)
+    deleteDriveSyncFileStates(projectId)
     deleteProjectById(projectId)
   }
 }

@@ -7,6 +7,7 @@ import com.example.core.common.AppResult
 import com.example.core.database.JsonCodec
 import com.example.core.database.ProjectEntity
 import com.example.core.database.ProjectMembershipStatus
+import com.example.core.network.MediaAttachmentDto
 import com.example.core.network.ProjectApplicationDto
 import com.example.core.network.ProjectDiscussionItemDto
 import com.example.core.network.ProjectMemberDto
@@ -377,19 +378,25 @@ class ProjectWorkspaceViewModel(
     isUpdate: Boolean,
     documentUri: Uri? = null,
     audioAttachment: PendingAudioAttachment? = null,
+    driveAttachment: MediaAttachmentDto? = null,
     onNotice: (String) -> Unit,
   ) {
-    if (text.isBlank() && documentUri == null && audioAttachment == null) return
+    if (text.isBlank() && documentUri == null && audioAttachment == null && driveAttachment == null) return
     viewModelScope.launch {
       _uiState.update { it.copy(submitting = true) }
       try {
         val effectiveText = text.trim().ifBlank {
-          if (audioAttachment != null) "Shared a voice note" else "Shared a project document"
+          when {
+            audioAttachment != null -> "Shared a voice note"
+            driveAttachment != null -> "Shared Google Drive document: ${driveAttachment.fileName ?: "Document"}"
+            else -> "Shared a project document"
+          }
         }
+        val extra = listOfNotNull(driveAttachment)
         val res = if (isUpdate) {
-          repository.createUpdate(projectId, effectiveText, type, documentUri, audioAttachment)
+          repository.createUpdate(projectId, effectiveText, type, documentUri, audioAttachment, extra)
         } else {
-          repository.createDiscussion(projectId, effectiveText, type, documentUri, audioAttachment)
+          repository.createDiscussion(projectId, effectiveText, type, documentUri, audioAttachment, extra)
         }
         when (res) {
           is AppResult.Success -> {
@@ -452,11 +459,20 @@ class ProjectWorkspaceViewModel(
     }
   }
 
-  fun addResource(title: String, url: String, description: String, type: String, onNotice: (String) -> Unit) {
+  fun addResource(
+    title: String,
+    url: String,
+    description: String,
+    type: String,
+    fileName: String? = null,
+    mimeType: String? = null,
+    sizeBytes: Long? = null,
+    onNotice: (String) -> Unit,
+  ) {
     viewModelScope.launch {
       _uiState.update { it.copy(submitting = true) }
       try {
-        when (val res = repository.addResource(projectId, title, url, description, type)) {
+        when (val res = repository.addResource(projectId, title, url, description, type, fileName, mimeType, sizeBytes)) {
           is AppResult.Success -> {
             refreshAll()
             onNotice("Resource added")

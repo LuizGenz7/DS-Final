@@ -53,6 +53,16 @@ data class CloudIdePreferences(
   val cloudAuthMode: String = "direct_byok", // backend_proxy | direct_byok
 )
 
+data class DriveBackupPreferences(
+  val autoBackupEnabled: Boolean = false,
+  val backupIntervalHours: Int = 24,
+  val defaultBackupFolderId: String? = null,
+  val defaultBackupFolderName: String = "DevSphere Backups",
+  val defaultBackupProjectId: String? = null,
+  val lastScheduledBackupAtMillis: Long = 0L,
+  val lastScheduledBackupStatus: String? = null,
+)
+
 class PreferencesRepository(private val context: Context) {
   private object Keys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -80,6 +90,14 @@ class PreferencesRepository(private val context: Context) {
     val CLOUD_DEFAULT_RUNTIME_IMAGE = stringPreferencesKey("cloud_default_runtime_image")
     val CLOUD_IDLE_SHUTDOWN_MINUTES = intPreferencesKey("cloud_idle_shutdown_minutes")
     val CLOUD_AUTH_MODE = stringPreferencesKey("cloud_auth_mode")
+
+    val DRIVE_AUTO_BACKUP_ENABLED = booleanPreferencesKey("drive_auto_backup_enabled")
+    val DRIVE_BACKUP_INTERVAL_HOURS = intPreferencesKey("drive_backup_interval_hours")
+    val DRIVE_BACKUP_FOLDER_ID = stringPreferencesKey("drive_backup_folder_id")
+    val DRIVE_BACKUP_FOLDER_NAME = stringPreferencesKey("drive_backup_folder_name")
+    val DRIVE_BACKUP_PROJECT_ID = stringPreferencesKey("drive_backup_project_id")
+    val DRIVE_LAST_BACKUP_AT = androidx.datastore.preferences.core.longPreferencesKey("drive_last_backup_at")
+    val DRIVE_LAST_BACKUP_STATUS = stringPreferencesKey("drive_last_backup_status")
   }
 
   val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -122,6 +140,18 @@ class PreferencesRepository(private val context: Context) {
       defaultRuntimeImage = prefs[Keys.CLOUD_DEFAULT_RUNTIME_IMAGE] ?: "node-20-flutter-android",
       idleShutdownMinutes = (prefs[Keys.CLOUD_IDLE_SHUTDOWN_MINUTES] ?: 30).coerceIn(5, 240),
       cloudAuthMode = prefs[Keys.CLOUD_AUTH_MODE] ?: "direct_byok",
+    )
+  }
+
+  val driveBackupPreferences: Flow<DriveBackupPreferences> = context.dataStore.data.map { prefs ->
+    DriveBackupPreferences(
+      autoBackupEnabled = prefs[Keys.DRIVE_AUTO_BACKUP_ENABLED] ?: false,
+      backupIntervalHours = (prefs[Keys.DRIVE_BACKUP_INTERVAL_HOURS] ?: 24).coerceIn(6, 168),
+      defaultBackupFolderId = prefs[Keys.DRIVE_BACKUP_FOLDER_ID]?.takeIf { it.isNotBlank() },
+      defaultBackupFolderName = prefs[Keys.DRIVE_BACKUP_FOLDER_NAME]?.takeIf { it.isNotBlank() } ?: "DevSphere Backups",
+      defaultBackupProjectId = prefs[Keys.DRIVE_BACKUP_PROJECT_ID]?.takeIf { it.isNotBlank() },
+      lastScheduledBackupAtMillis = prefs[Keys.DRIVE_LAST_BACKUP_AT] ?: 0L,
+      lastScheduledBackupStatus = prefs[Keys.DRIVE_LAST_BACKUP_STATUS]?.takeIf { it.isNotBlank() },
     )
   }
 
@@ -197,5 +227,42 @@ class PreferencesRepository(private val context: Context) {
       prefs[Keys.CLOUD_IDLE_SHUTDOWN_MINUTES] = next.idleShutdownMinutes.coerceIn(5, 240)
       prefs[Keys.CLOUD_AUTH_MODE] = next.cloudAuthMode
     }
+  }
+
+  suspend fun updateDriveBackupPreferences(
+    transform: (DriveBackupPreferences) -> DriveBackupPreferences,
+  ): DriveBackupPreferences {
+    var result = DriveBackupPreferences()
+    context.dataStore.edit { prefs ->
+      val current = DriveBackupPreferences(
+        autoBackupEnabled = prefs[Keys.DRIVE_AUTO_BACKUP_ENABLED] ?: false,
+        backupIntervalHours = (prefs[Keys.DRIVE_BACKUP_INTERVAL_HOURS] ?: 24).coerceIn(6, 168),
+        defaultBackupFolderId = prefs[Keys.DRIVE_BACKUP_FOLDER_ID]?.takeIf { it.isNotBlank() },
+        defaultBackupFolderName = prefs[Keys.DRIVE_BACKUP_FOLDER_NAME]?.takeIf { it.isNotBlank() } ?: "DevSphere Backups",
+        defaultBackupProjectId = prefs[Keys.DRIVE_BACKUP_PROJECT_ID]?.takeIf { it.isNotBlank() },
+        lastScheduledBackupAtMillis = prefs[Keys.DRIVE_LAST_BACKUP_AT] ?: 0L,
+        lastScheduledBackupStatus = prefs[Keys.DRIVE_LAST_BACKUP_STATUS]?.takeIf { it.isNotBlank() },
+      )
+      val next = transform(current)
+      val sanitized = next.copy(
+        backupIntervalHours = next.backupIntervalHours.coerceIn(6, 168),
+        defaultBackupFolderId = next.defaultBackupFolderId?.takeIf { it.isNotBlank() },
+        defaultBackupFolderName = next.defaultBackupFolderName.ifBlank { "DevSphere Backups" },
+        defaultBackupProjectId = next.defaultBackupProjectId?.takeIf { it.isNotBlank() },
+        lastScheduledBackupStatus = next.lastScheduledBackupStatus?.takeIf { it.isNotBlank() },
+      )
+      result = sanitized
+      prefs[Keys.DRIVE_AUTO_BACKUP_ENABLED] = sanitized.autoBackupEnabled
+      prefs[Keys.DRIVE_BACKUP_INTERVAL_HOURS] = sanitized.backupIntervalHours
+      if (sanitized.defaultBackupFolderId.isNullOrBlank()) prefs.remove(Keys.DRIVE_BACKUP_FOLDER_ID)
+      else prefs[Keys.DRIVE_BACKUP_FOLDER_ID] = sanitized.defaultBackupFolderId
+      prefs[Keys.DRIVE_BACKUP_FOLDER_NAME] = sanitized.defaultBackupFolderName
+      if (sanitized.defaultBackupProjectId.isNullOrBlank()) prefs.remove(Keys.DRIVE_BACKUP_PROJECT_ID)
+      else prefs[Keys.DRIVE_BACKUP_PROJECT_ID] = sanitized.defaultBackupProjectId
+      prefs[Keys.DRIVE_LAST_BACKUP_AT] = sanitized.lastScheduledBackupAtMillis
+      if (sanitized.lastScheduledBackupStatus.isNullOrBlank()) prefs.remove(Keys.DRIVE_LAST_BACKUP_STATUS)
+      else prefs[Keys.DRIVE_LAST_BACKUP_STATUS] = sanitized.lastScheduledBackupStatus
+    }
+    return result
   }
 }

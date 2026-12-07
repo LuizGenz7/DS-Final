@@ -1,0 +1,654 @@
+DEVSPhERE V1 — MASTER IMPLEMENTATION SPECIFICATION
+
+Developer Community, Collaboration, Cloud Development, GitHub, Developer Tools, Voice Notes and Google Drive
+
+Consolidated requirements: Sections 23–31, in addition to the existing Developer Community Specification (Sections 1–22)
+
+IMPORTANT SCOPE This document is the complete additional-features
+addendum supplied for DevSphere V1. Sections 23–31 are mandatory
+additions to the existing Developer Community & Collaboration
+Specification (Sections 1–22). They do not replace the original
+specification.
+
+23. GITHUB ACCOUNT CONNECTION — NO MANUAL TOKENS
+
+Implement a complete GitHub account integration.
+
+Users must be able to connect their existing GitHub accounts directly
+from DevSphere without manually generating, copying or entering Personal
+Access Tokens.
+
+Connection workflow
+
+1.  Add GitHub under Settings → Integrations.
+2.  Display a Connect GitHub button.
+3.  Open GitHub’s official authorization page.
+4.  Allow the user to sign in and approve requested permissions.
+5.  Return the user to DevSphere after successful authorization.
+6.  Display their connected GitHub username and profile picture.
+7.  Allow users to disconnect their account.
+
+Use a secure GitHub App or appropriate OAuth authorization flow.
+
+GitHub features
+
+After connecting, users should be able to: - View their repositories. -
+Import existing repositories. - Clone repositories into DevSphere. -
+Create repositories where authorized. - Commit changes. - Push and pull
+changes. - Create, rename and switch branches. - View commit history. -
+Compare changes. - View and manage pull requests. - Review and approve
+pull requests where authorized. - Manage repository connections. -
+Connect repositories to Community Projects. - Access GitHub Actions. -
+Download build artifacts.
+
+Security
+
+-   Manage authorization securely through the existing Next.js backend.
+-   Never expose access tokens in Flutter.
+-   Never store tokens in project files or logs.
+-   Use minimum required permissions.
+-   Support token refresh and authorization expiration handling where
+    applicable.
+-   Allow secure disconnection and revocation.
+-   Never bypass repository permissions.
+
+Do not require users to configure their own GitHub tokens manually.
+
+24. ADVANCED CLOUD DEVELOPMENT — DAYTONA AND E2B
+
+Integrate both third-party cloud development providers.
+
+Supported providers: - Daytona. - E2B.
+
+Users must be able to select their preferred provider globally and
+separately for individual projects.
+
+Provider selection
+
+Add a Cloud Development Providers section in Settings.
+
+Allow users to: - Connect and configure available providers. - Select
+their default provider. - Select a provider per project. - Switch
+providers. - View connection status. - View usage and available credits
+where provided. - See estimated usage costs where available. - Stop,
+resume and terminate cloud environments.
+
+Use official provider SDKs and APIs through the existing Next.js
+backend.
+
+Do not create a self-hosted replacement for these services.
+
+Cloud environment capabilities
+
+Implement genuine: - Remote development environments. - Interactive
+terminal execution. - File creation, editing and deletion. - File upload
+and download. - Package installation. - Dependency management. - Git
+operations. - Process execution. - Background processes. - Local web
+server execution. - Port forwarding. - Secure live preview URLs. -
+Process cancellation. - Terminal output streaming. - Environment
+variables. - Runtime and toolchain provisioning. - Sandbox lifecycle
+management. - File synchronization with the local DevSphere workspace.
+
+Projects must retain their files and state according to the selected
+provider’s actual persistence capabilities.
+
+Provider switching
+
+When switching providers: 1. Save and synchronize project files. 2.
+Confirm that unsynchronized changes are handled. 3. Provision the new
+environment. 4. Restore project files and required dependencies. 5.
+Verify that the new environment works. 6. Allow the user to continue
+development.
+
+Never silently discard project changes.
+
+Usage and billing
+
+-   Show available free credits, usage and cost information when
+    supported by the provider.
+-   Warn users before potentially expensive operations.
+-   Never advertise unlimited free cloud execution.
+
+25. COMPLETE PROGRAMMING LANGUAGE AND FRAMEWORK SUPPORT
+
+Provide genuine development and build support for the following
+technologies.
+
+JavaScript and web development
+
+-   JavaScript.
+-   TypeScript.
+-   React.js.
+-   Next.js 16.
+-   Vue.js.
+-   Svelte.
+-   Vite.
+-   Node.js.
+-   HTML and CSS.
+-   Tailwind CSS.
+
+Next.js 16 requirements
+
+Provide real support for: - App Router. - Pages Router. - JavaScript and
+TypeScript. - Server Components. - Client Components. - Server-side
+rendering. - Static generation. - API routes and route handlers. -
+Server Actions. - Layouts and nested routes. - Environment
+configuration. - Tailwind CSS. - ESLint. - Turbopack. - Development
+server. - Production builds. - Live browser preview.
+
+Provision a compatible Node.js version. Next.js 16 requires Node.js 20.9
+or later.
+
+Mobile development
+
+Flutter
+
+-   Flutter SDK.
+-   Dart SDK.
+-   Flutter project creation.
+-   Dependency installation.
+-   flutter analyze.
+-   flutter test.
+-   Flutter web preview.
+-   Hot reload and restart where supported.
+-   APK builds.
+-   AAB builds.
+-   Web builds.
+
+Kotlin and Android
+
+-   Kotlin.
+-   Jetpack Compose.
+-   Java.
+-   Android SDK.
+-   Android Gradle Plugin.
+-   Gradle.
+-   Android project creation.
+-   Build and test execution.
+-   APK builds.
+-   AAB builds.
+-   Emulator preview where the selected infrastructure supports it.
+
+Native Android emulators must not be falsely represented as available
+when the provider does not support them.
+
+Additional programming languages
+
+-   Python.
+-   PHP.
+-   C.  
+-   C++.
+-   Go.
+-   Rust.
+-   Ruby.
+-   Swift.
+-   SQL.
+-   Bash.
+-   PowerShell.
+
+Install the required compilers, runtimes and package managers when
+supported by the selected environment.
+
+Display clear toolchain errors when a required runtime is unavailable.
+
+Do not simulate successful compilation or execution.
+
+26. GITHUB ACTIONS — BUILD AND DEPLOYMENT INTEGRATION
+
+Integrate GitHub Actions directly into DevSphere.
+
+Allow users to run their GitHub repository workflows without leaving the
+application.
+
+Workflow management
+
+-   View available workflows.
+-   Start workflows.
+-   Trigger manual workflow_dispatch events.
+-   View workflow runs.
+-   Monitor build status.
+-   View individual job status.
+-   Stream or retrieve build logs.
+-   Cancel running workflows.
+-   Rerun failed workflows.
+-   View failure details.
+-   Download generated artifacts.
+
+Supported build workflows
+
+Flutter
+
+-   APK.
+-   AAB.
+-   Flutter Web.
+
+Kotlin and Android
+
+-   APK.
+-   AAB.
+
+Web
+
+-   React builds.
+-   Next.js 16 builds.
+-   Tests and production builds.
+
+Build artifact management
+
+Display generated artifacts inside DevSphere.
+
+Allow users to: - View artifact names. - View file sizes. - View build
+information. - Download APK and AAB files. - Save APK files to Android
+storage. - Share generated files. - View build history.
+
+Use GitHub’s official APIs and authorization permissions.
+
+Check artifact expiration and download availability. Handle expired
+artifacts with clear messages.
+
+Do not display a successful build until GitHub reports actual success
+and the artifact is available.
+
+27. ADVANCED DEVELOPER TOOLS
+
+Extend the existing code workspace with the following integrated tools.
+
+Integrated terminal
+
+-   Interactive shell.
+-   Multiple terminal sessions.
+-   Command history.
+-   Process management.
+-   Real-time output.
+-   Terminal resizing.
+-   Stop and restart processes.
+
+Git and GitHub
+
+-   Repository management.
+-   Branch management.
+-   Commit history.
+-   Diff viewing.
+-   Push and pull.
+-   Pull requests.
+
+API Testing Studio
+
+-   Send HTTP requests.
+-   Support GET, POST, PUT, PATCH and DELETE.
+-   Configure headers.
+-   Configure authentication.
+-   Configure request bodies.
+-   View response status.
+-   View response headers.
+-   View formatted JSON.
+-   Save and organize API requests.
+-   Environment variables.
+
+Database Explorer
+
+-   Connect to supported databases.
+-   Browse tables and collections.
+-   Execute permitted queries.
+-   Inspect records.
+-   Edit records where authorized.
+-   View schemas.
+-   Manage database connections securely.
+
+Device and responsive preview
+
+-   Preview websites at different screen sizes.
+-   Switch between mobile, tablet and desktop dimensions.
+-   Preview running web applications.
+-   Provide device-specific layout inspection.
+
+Debugger
+
+-   Breakpoints.
+-   Step execution where supported.
+-   Variable inspection.
+-   Stack traces.
+-   Error inspection.
+-   Debug sessions.
+
+Package Manager
+
+-   Install and remove dependencies.
+-   View installed packages.
+-   Update packages.
+-   Inspect dependency versions.
+-   Manage package configuration.
+
+Documentation Workspace
+
+-   Browse documentation.
+-   Search technical references.
+-   Save useful documentation.
+-   Connect documentation to project context.
+-   Integrate AI-powered explanations.
+
+SSH Client
+
+-   Secure SSH connections.
+-   Manage saved connection profiles.
+-   Terminal access.
+-   Secure credential handling.
+-   File transfer where supported.
+
+Advanced File Manager
+
+-   Create files and folders.
+-   Rename and delete.
+-   Copy and move.
+-   Search files.
+-   Multi-file selection.
+-   Upload and download.
+-   File previews.
+-   Project tree navigation.
+
+Environment Manager
+
+-   Manage environment variables.
+-   Manage development configurations.
+-   Support project-specific environments.
+-   Protect secrets.
+-   Synchronize environment settings securely.
+
+Never expose secrets in logs, previews or Git commits.
+
+Local Web Server
+
+-   Start and stop development servers.
+-   Detect running ports.
+-   Manage multiple servers.
+-   Display live preview URLs.
+-   Handle server errors.
+
+Code Snippets
+
+-   Save reusable snippets.
+-   Categorize snippets.
+-   Search snippets.
+-   Insert snippets into the editor.
+-   Support language-specific syntax.
+
+Project Templates
+
+Provide working templates for: - React. - Next.js 16. - Flutter. -
+Kotlin/Jetpack Compose. - Python. - Node.js. - Other supported
+frameworks.
+
+Templates must contain functional starter projects, not empty mock
+folders.
+
+Diff Viewer
+
+-   Compare file versions.
+-   Compare branches.
+-   Highlight additions and deletions.
+-   Review modifications.
+
+Code Profiler
+
+-   Analyze performance where supported.
+-   Identify expensive operations.
+-   Display profiling results.
+-   Provide actionable recommendations.
+
+Test Runner
+
+-   Run project tests.
+-   Display test results.
+-   Show failed tests.
+-   Display execution logs.
+-   Support supported testing frameworks.
+
+Log Viewer
+
+-   View application logs.
+-   View terminal logs.
+-   View build logs.
+-   Filter by severity.
+-   Search logs.
+-   Clear logs where appropriate.
+
+Deployment Tools
+
+-   Configure deployment targets.
+-   Manage deployment environments.
+-   Trigger deployments.
+-   Monitor deployment progress.
+-   View deployment logs.
+-   Display deployment URLs.
+-   Support deployment integrations where configured.
+
+28. INTEGRATED VOICE NOTES AND AUDIO ATTACHMENTS
+
+Extend the existing messaging system to support voice notes in: -
+One-to-one conversations. - Group conversations. - Community project
+discussions. - Supported community comments and replies.
+
+Recording interaction
+
+Use press-and-hold recording.
+
+When the user presses and holds the microphone: - Start recording. -
+Display a live waveform. - Show recording duration.
+
+When the user releases: - Prepare the recording for sending.
+
+Also provide a lock-recording option for longer messages.
+
+Users must be able to: - Pause recording. - Resume recording. - Cancel
+recording. - Preview recordings. - Delete recordings before sending. -
+Send recordings.
+
+Existing audio file attachments
+
+Allow users to select and send existing audio files from device storage.
+
+Support appropriate audio formats, including AAC, M4A, MP3, WAV and
+other formats supported by the app’s playback implementation.
+
+Validate file type and size.
+
+Voice message player
+
+Every audio message must display: - Play button. - Pause button. -
+Genuine audio waveform. - Playback duration. - Current playback
+progress. - Seek interaction. - Playback state.
+
+The waveform must be generated from the actual audio file or its
+analyzed audio data. Do not use a decorative random waveform.
+
+Upload and playback
+
+-   Upload actual audio files.
+-   Display upload progress.
+-   Retry failed uploads.
+-   Download audio where permitted.
+-   Support playback interruptions.
+-   Manage audio focus.
+-   Handle device audio output changes.
+-   Prevent overlapping playback when appropriate.
+-   Support background playback where appropriate.
+
+Storage and messaging integration
+
+Reuse the existing messaging and attachment architecture.
+
+Store audio files in the configured media storage.
+
+Store message metadata in the existing backend and Drift database,
+including: - Message ID. - Sender ID. - Conversation ID. - Attachment
+URL or secure storage reference. - MIME type. - File size. - Duration. -
+Waveform data or waveform reference. - Upload status. - Creation
+timestamp.
+
+Do not store complete audio files inside message text or duplicate the
+messaging database.
+
+29. UNIFIED DEVELOPMENT WORKFLOW
+
+Connect all development tools into one experience.
+
+Example workflow: 1. User creates a Next.js 16 project. 2. User selects
+Daytona or E2B. 3. DevSphere provisions the cloud environment. 4. User
+writes code in the existing editor. 5. User installs packages through
+the terminal. 6. User starts the development server. 7. DevSphere
+displays the live preview. 8. User connects GitHub. 9. User commits and
+pushes code. 10. User publishes the project to Community. 11. Other
+developers discover and apply to contribute. 12. Contributors work on
+separate branches. 13. AI assists with code, debugging and reviews. 14.
+GitHub Actions runs tests and builds. 15. DevSphere displays build
+results and generated artifacts. 16. The owner approves changes and
+publishes a release.
+
+Apply equivalent workflows for Flutter and Kotlin projects.
+
+30. FINAL INTEGRATION AND ACCEPTANCE TESTS
+
+All the above features must integrate with the existing DevSphere V1
+application.
+
+Test the following: 1. Connect and disconnect a GitHub account without
+manual token entry. 2. Import and clone a repository. 3. Commit, push
+and pull actual changes. 4. Create and switch Git branches. 5. Run a
+real Next.js 16 application. 6. Run a real React application. 7. Run
+Flutter analysis and tests. 8. Build an actual Flutter APK and AAB. 9.
+Build an actual Kotlin Android APK and AAB. 10. Select Daytona and
+execute real terminal commands. 11. Select E2B and execute real terminal
+commands. 12. Install dependencies inside both supported cloud
+environments. 13. Start a development server and open its live preview.
+14. Switch cloud providers without losing project files. 15. Start and
+monitor a GitHub Actions workflow. 16. Download a real generated build
+artifact. 17. Record and send a voice note. 18. Attach and send an
+existing audio file. 19. Play, pause and seek through a real audio
+attachment. 20. Send voice notes in one-to-one and group conversations.
+21. Verify that community discussions can use supported attachments. 22.
+Test every advanced developer tool that has been implemented. 23. Verify
+authentication, permissions and credential security. 24. Verify existing
+DevSphere V1 features continue working.
+
+Final requirement
+
+These additional features must be implemented alongside the Developer
+Community specification.
+
+Preserve the existing Flutter/Dart architecture, Next.js backend,
+authentication, Drift database, existing APIs and application
+navigation.
+
+-   Do not rebuild DevSphere from scratch.
+-   Do not replace real cloud execution with fake terminal output.
+-   Do not use mock builds or simulated GitHub results.
+-   Do not create nonfunctional UI controls.
+-   Do not expose provider credentials, GitHub tokens, API keys or
+    environment secrets.
+-   Before implementation, inspect the actual source code and produce an
+    integration plan.
+-   After implementation, provide a detailed report of completed
+    features, modified files, migrations, API changes, security
+    controls, tests and remaining limitations.
+
+FINAL GOAL: DevSphere V1 must become a fully integrated developer
+platform combining a powerful mobile code workspace, real cloud
+development, GitHub integration, automated builds, audio messaging, AI
+assistance and a collaborative developer community.
+
+31. GOOGLE DRIVE INTEGRATION
+
+Integrate Google Drive into DevSphere V1 to provide cloud file
+management, project backups, document collaboration and file
+synchronization.
+
+Account connection
+
+-   Add Google Drive under Settings → Integrations.
+-   Connect using Google’s official OAuth authorization.
+-   Allow users to select their Google account.
+-   Display connected account information.
+-   Support secure disconnection and authorization revocation.
+-   Never require users to manually enter Google API tokens.
+
+File management
+
+-   Browse Google Drive files and folders.
+-   Upload and download files.
+-   Import files and folders into DevSphere projects.
+-   Create, rename, move and delete files where authorized.
+-   Organize project resources in Drive folders.
+-   Preview supported file types.
+-   Search Drive content.
+
+Project backup and recovery
+
+-   Back up complete project files to Google Drive.
+-   Support manual and scheduled backups.
+-   Restore projects from previous backups.
+-   Maintain backup history and timestamps.
+-   Allow users to choose backup folders.
+-   Warn before overwriting existing backup files.
+-   Exclude environment secrets, credentials, signing keys and sensitive
+    configuration.
+
+Google Workspace integration
+
+-   Create, open and manage Google Docs, Sheets and Slides.
+-   Attach Drive documents to Community projects and discussions.
+-   Share documentation and project resources.
+-   Respect Google Drive sharing permissions.
+
+Synchronization
+
+-   Allow users to upload and download project changes.
+-   Show synchronization progress and errors.
+-   Detect conflicting file changes.
+-   Ask users how to resolve conflicts.
+-   Never silently overwrite newer files.
+-   Allow users to select which folders are synchronized.
+
+Security
+
+-   Use official Google APIs and OAuth authorization.
+-   Manage credentials securely through the existing Next.js backend.
+-   Request minimum required permissions.
+-   Never expose access tokens in Flutter, project files or logs.
+-   Respect Drive ownership and sharing permissions.
+-   Handle expired authorization and revoked access.
+
+Integration
+
+-   Integrate with the existing Flutter workspace and Next.js backend.
+-   Preserve the existing Drift database.
+-   Allow Drive files to be used alongside Daytona, E2B and GitHub
+    workflows.
+-   Do not treat Google Drive as a replacement for Git version control
+    or cloud execution environments.
+
+Acceptance tests
+
+1.  Connect and disconnect Google Drive.
+2.  Browse Drive files and folders.
+3.  Import a project file.
+4.  Upload and download files.
+5.  Back up a complete project.
+6.  Restore a previous backup.
+7.  Detect and resolve synchronization conflicts.
+8.  Create and open Google Workspace documents.
+9.  Verify permissions and credential security.
+
+IMPLEMENTATION NOTE — ORIGINAL COMMUNITY SPECIFICATION
+
+This addendum is to be delivered together with the original DevSphere V1
+Developer Community & Collaboration Specification, Sections 1–22. The
+original community requirements remain mandatory and must not be omitted
+or replaced. The combined implementation must preserve the existing
+Flutter/Dart application, Next.js backend, authentication, Drift
+database, APIs, navigation and working V1 features.
+
+Before implementation, inspect the actual repository and produce a
+source-based integration plan. Do not assume files, APIs, schemas or
+capabilities exist without verifying them. Implement in stages, test
+real integrations, and report completed work, changed files, migrations,
+API changes, security controls, test evidence and limitations.

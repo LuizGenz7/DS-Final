@@ -71,6 +71,8 @@ import com.example.feature.create.CreateCommunityScreen
 import com.example.feature.create.CreateMenuSheet
 import com.example.feature.create.CreatePostScreen
 import com.example.feature.create.CreateProjectScreen
+import com.example.feature.drive.ui.GoogleDriveScreen
+import com.example.feature.drive.ui.GoogleDriveViewModel
 import com.example.feature.home.EditPostDialog
 import com.example.feature.home.HomeScreen
 import com.example.feature.home.HomeViewModel
@@ -221,6 +223,20 @@ fun DevSphereAppShell(
       }
       return
     }
+    if (dest is DeepLinkDestination.GoogleDriveOAuthCallback) {
+      scope.launch {
+        when (val res = container.googleDriveRepository.completeGoogleDriveOAuth(dest)) {
+          is com.example.core.common.AppResult.Success -> {
+            val label = res.data.email?.takeIf { it.isNotBlank() } ?: res.data.displayName ?: "Google Drive"
+            snackbarHostState.showSnackbar("Google Drive connected as $label.")
+          }
+          is com.example.core.common.AppResult.Error -> {
+            snackbarHostState.showSnackbar(res.message)
+          }
+        }
+      }
+      return
+    }
     val route: DevSphereRoute = when (dest) {
       is DeepLinkDestination.Post -> DevSphereRoute.PostDetailRoute(dest.postId)
       is DeepLinkDestination.Profile -> DevSphereRoute.UserProfileRoute(dest.username)
@@ -229,6 +245,7 @@ fun DevSphereAppShell(
       is DeepLinkDestination.Conversation -> DevSphereRoute.ChatRoute(dest.conversationId)
       is DeepLinkDestination.SupportReceipt -> DevSphereRoute.SupportRoute(dest.contributionId)
       is DeepLinkDestination.GitHubOAuthCallback -> DevSphereRoute.SettingsRoute
+      is DeepLinkDestination.GoogleDriveOAuthCallback -> DevSphereRoute.GoogleDriveRoute()
       DeepLinkDestination.Notifications -> DevSphereRoute.NotificationsRoute
       DeepLinkDestination.FollowRequests -> DevSphereRoute.FollowRequestsRoute
     }
@@ -694,6 +711,7 @@ fun DevSphereAppShell(
             viewModel = wsVm,
             sessionMetadata = sessionMetadata,
             isOnline = isOnline,
+            googleDriveRepository = container.googleDriveRepository,
             onBack = { navController.popBackStack() },
             onOpenProfile = { username -> navController.navigate(DevSphereRoute.UserProfileRoute(username)) },
             onOpenCodeIde = { remoteProj ->
@@ -715,6 +733,7 @@ fun DevSphereAppShell(
             onBack = { navController.popBackStack() },
             onOpenProject = { id -> navController.navigate(DevSphereRoute.IdeWorkspaceRoute(id)) },
             onOpenCloudProviders = { navController.navigate(DevSphereRoute.CloudProvidersRoute) },
+            onOpenGoogleDrive = { navController.navigate(DevSphereRoute.GoogleDriveRoute()) },
             onShowMessage = ::showMessage,
           )
         }
@@ -744,6 +763,9 @@ fun DevSphereAppShell(
             isAppDarkTheme = appDark,
             onBack = { navController.popBackStack() },
             onOpenCloudProviders = { navController.navigate(DevSphereRoute.CloudProvidersRoute) },
+            onOpenGoogleDrive = {
+              navController.navigate(DevSphereRoute.GoogleDriveRoute(projectId = args.projectId, initialTab = 2))
+            },
             onShowMessage = ::showMessage,
           )
         }
@@ -757,6 +779,34 @@ fun DevSphereAppShell(
           CloudProvidersScreen(
             viewModel = providersVm,
             onBack = { navController.popBackStack() },
+            onShowMessage = ::showMessage,
+          )
+        }
+
+        composable<DevSphereRoute.GoogleDriveRoute> { entry ->
+          val args = entry.toRoute<DevSphereRoute.GoogleDriveRoute>()
+          val driveVm: GoogleDriveViewModel = viewModel(
+            key = "gdrive_${args.projectId ?: "all"}_${args.initialTab}",
+            factory = SimpleViewModelFactory {
+              GoogleDriveViewModel(
+                initialProjectId = args.projectId,
+                initialTab = args.initialTab,
+                driveRepository = container.googleDriveRepository,
+                workspaceRepository = container.workspaceRepository,
+                authRepository = container.authRepository,
+                appContext = container.appContext,
+              )
+            },
+          )
+          GoogleDriveScreen(
+            viewModel = driveVm,
+            isOnline = isOnline,
+            onBack = { navController.popBackStack() },
+            onOpenIdeProject = { projectId ->
+              navController.navigate(DevSphereRoute.IdeWorkspaceRoute(projectId)) {
+                launchSingleTop = true
+              }
+            },
             onShowMessage = ::showMessage,
           )
         }
@@ -864,6 +914,8 @@ fun DevSphereAppShell(
                 container.preferencesRepository,
                 container.authRepository,
                 container.outboxManager,
+                container.googleDriveRepository,
+                container.workspaceRepository,
               )
             },
           )
@@ -876,6 +928,7 @@ fun DevSphereAppShell(
             onOpenSupport = { navController.navigate(DevSphereRoute.SupportRoute()) },
             onOpenAssistant = { navController.navigate(DevSphereRoute.AssistantRoute) },
             onOpenCloudProviders = { navController.navigate(DevSphereRoute.CloudProvidersRoute) },
+            onOpenGoogleDrive = { navController.navigate(DevSphereRoute.GoogleDriveRoute()) },
             onOpenLegal = { navController.navigate(DevSphereRoute.LegalDocumentsRoute) },
             onSignedOut = {
               navController.navigate(DevSphereRoute.AuthRoute) {
@@ -894,6 +947,8 @@ fun DevSphereAppShell(
                 container.preferencesRepository,
                 container.authRepository,
                 container.outboxManager,
+                container.googleDriveRepository,
+                container.workspaceRepository,
               )
             },
           )
@@ -917,6 +972,8 @@ fun DevSphereAppShell(
                 container.preferencesRepository,
                 container.authRepository,
                 container.outboxManager,
+                container.googleDriveRepository,
+                container.workspaceRepository,
               )
             },
           )

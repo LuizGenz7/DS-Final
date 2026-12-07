@@ -16,6 +16,12 @@ sealed class DeepLinkDestination {
     val status: String? = null,
     val error: String? = null,
   ) : DeepLinkDestination()
+  data class GoogleDriveOAuthCallback(
+    val code: String? = null,
+    val state: String? = null,
+    val status: String? = null,
+    val error: String? = null,
+  ) : DeepLinkDestination()
   data object Notifications : DeepLinkDestination()
   data object FollowRequests : DeepLinkDestination()
 }
@@ -120,6 +126,18 @@ object DeepLinkParser {
         normalizedSegments.getOrNull(2)?.equals("callback", ignoreCase = true) == true
       ) {
         return DeepLinkDestination.GitHubOAuthCallback(
+          code = uri.getQueryParameter("code")?.trim()?.takeIf { it.isNotBlank() },
+          state = uri.getQueryParameter("state")?.trim()?.takeIf { it.isNotBlank() },
+          status = uri.getQueryParameter("status")?.trim()?.takeIf { it.isNotBlank() },
+          error = uri.getQueryParameter("error")?.trim()?.takeIf { it.isNotBlank() }
+            ?: uri.getQueryParameter("error_description")?.trim()?.takeIf { it.isNotBlank() },
+        )
+      }
+      if (resource == "integrations" &&
+        normalizedSegments.getOrNull(1)?.let { it.equals("google-drive", true) || it.equals("google_drive", true) } == true &&
+        normalizedSegments.getOrNull(2)?.equals("callback", ignoreCase = true) == true
+      ) {
+        return DeepLinkDestination.GoogleDriveOAuthCallback(
           code = uri.getQueryParameter("code")?.trim()?.takeIf { it.isNotBlank() },
           state = uri.getQueryParameter("state")?.trim()?.takeIf { it.isNotBlank() },
           status = uri.getQueryParameter("status")?.trim()?.takeIf { it.isNotBlank() },

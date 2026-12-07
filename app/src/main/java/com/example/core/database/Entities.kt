@@ -583,6 +583,59 @@ data class IdeSshProfileEntity(
   val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
+@Entity(
+  tableName = "drive_backups",
+  indices = [Index(value = ["accountId", "projectId", "createdAtMillis"])],
+)
+data class DriveBackupRecordEntity(
+  @PrimaryKey val id: String,
+  val projectId: String,
+  val accountId: String,
+  val projectName: String,
+  val backupName: String,
+  val driveFileId: String,
+  val driveFolderId: String? = null,
+  val driveFolderName: String? = null,
+  val webViewLink: String? = null,
+  val fileCount: Int = 0,
+  val totalBytes: Long = 0L,
+  val excludedSecretCount: Int = 0,
+  val triggerType: String = "manual", // manual | scheduled
+  val status: String = "SUCCESS",
+  val createdAtIso: String = "",
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "drive_sync_bindings",
+  indices = [Index(value = ["accountId"])],
+)
+data class DriveSyncBindingEntity(
+  @PrimaryKey val projectId: String,
+  val accountId: String,
+  val driveFolderId: String,
+  val driveFolderName: String,
+  val selectedFoldersJson: String = "[]",
+  val lastSyncedAtMillis: Long = 0L,
+  val lastSyncStatus: String = "Idle",
+)
+
+@Entity(
+  tableName = "drive_sync_file_states",
+  indices = [Index(value = ["projectId"])],
+)
+data class DriveSyncFileStateEntity(
+  @PrimaryKey val id: String, // "$projectId::$localPath"
+  val projectId: String,
+  val accountId: String,
+  val localPath: String,
+  val driveFileId: String,
+  val lastSyncedContentHash: String,
+  val lastSyncedRemoteModified: String? = null,
+  val lastSyncedLocalUpdatedAtMillis: Long = 0L,
+  val lastSyncedAtMillis: Long = System.currentTimeMillis(),
+)
+
 
 
 

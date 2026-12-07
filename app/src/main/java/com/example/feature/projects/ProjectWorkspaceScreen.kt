@@ -77,6 +77,8 @@ import com.example.core.media.AudioWaveformExtractor
 import com.example.core.network.CloudinaryUploader
 import com.example.core.network.MediaAttachmentDto
 import com.example.core.security.AuthSessionMetadata
+import com.example.feature.drive.GoogleDriveRepository
+import com.example.feature.drive.ui.DriveAttachmentPickerDialog
 import com.example.feature.home.PendingAudioAttachment
 import com.example.ui.theme.DevSphereTheme
 import kotlinx.coroutines.launch
@@ -84,6 +86,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProjectWorkspaceScreen(
   viewModel: ProjectWorkspaceViewModel,
+  googleDriveRepository: GoogleDriveRepository? = null,
   sessionMetadata: AuthSessionMetadata?,
   isOnline: Boolean,
   onBack: () -> Unit,
@@ -98,6 +101,7 @@ fun ProjectWorkspaceScreen(
   val uriHandler = LocalUriHandler.current
 
   var showAddResourceDialog by remember { mutableStateOf(false) }
+  var showDriveResourcePicker by remember { mutableStateOf(false) }
   var pendingDocumentUri by remember { mutableStateOf<Uri?>(null) }
   var pendingDocumentName by remember { mutableStateOf("") }
 
@@ -209,9 +213,10 @@ fun ProjectWorkspaceScreen(
           buttonTag = "workspace_post_update_btn",
           submitting = state.submitting,
           emptyTitle = "No project updates yet",
-          emptyMessage = "Post milestones, voice updates, release notes, or documents so contributors stay aligned.",
-          onSubmit = { text, docUri, audioAtt ->
-            viewModel.publishUpdateOrDiscussion(text, "progress", true, docUri, audioAtt, onShowMessage)
+          emptyMessage = "Post milestones, voice updates, release notes, or Drive documents so contributors stay aligned.",
+          googleDriveRepository = googleDriveRepository,
+          onSubmit = { text, docUri, audioAtt, driveAtt ->
+            viewModel.publishUpdateOrDiscussion(text, "progress", true, docUri, audioAtt, driveAtt, onShowMessage)
           },
           onToggleReaction = { id, emoji -> viewModel.toggleDiscussionReaction(id, emoji, onShowMessage) },
           onOpenProfile = onOpenProfile,
@@ -225,9 +230,10 @@ fun ProjectWorkspaceScreen(
           buttonTag = "workspace_post_discussion_btn",
           submitting = state.submitting,
           emptyTitle = "No team discussions yet",
-          emptyMessage = "Kick off implementation decisions, voice notes, task coordination, or design docs.",
-          onSubmit = { text, docUri, audioAtt ->
-            viewModel.publishUpdateOrDiscussion(text, "architecture", false, docUri, audioAtt, onShowMessage)
+          emptyMessage = "Kick off implementation decisions, voice notes, task coordination, or Drive design docs.",
+          googleDriveRepository = googleDriveRepository,
+          onSubmit = { text, docUri, audioAtt, driveAtt ->
+            viewModel.publishUpdateOrDiscussion(text, "architecture", false, docUri, audioAtt, driveAtt, onShowMessage)
           },
           onToggleReaction = { id, emoji -> viewModel.toggleDiscussionReaction(id, emoji, onShowMessage) },
           onOpenProfile = onOpenProfile,
@@ -350,6 +356,20 @@ fun ProjectWorkspaceScreen(
                 Icon(LucideIcons.FileText, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Upload Document (max 15 MB)")
+              }
+              if (googleDriveRepository != null) {
+                OutlinedButton(
+                  onClick = { showDriveResourcePicker = true },
+                  enabled = !state.submitting,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("workspace_attach_drive_resource_btn"),
+                ) {
+                  Icon(LucideIcons.CloudUpload, contentDescription = null)
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Attach Google Drive / Workspace Doc")
+                }
               }
             }
           }
@@ -551,7 +571,7 @@ fun ProjectWorkspaceScreen(
           onClick = {
             if (title.isNotBlank() && url.isNotBlank()) {
               showAddResourceDialog = false
-              viewModel.addResource(title, url, description, "docs", onShowMessage)
+              viewModel.addResource(title, url, description, "docs", onNotice = onShowMessage)
             }
           },
         ) {
@@ -606,6 +626,28 @@ fun ProjectWorkspaceScreen(
       },
     )
   }
+
+  if (showDriveResourcePicker && googleDriveRepository != null) {
+    DriveAttachmentPickerDialog(
+      driveRepository = googleDriveRepository,
+      title = "Attach Google Drive Resource",
+      onDismiss = { showDriveResourcePicker = false },
+      onSelected = { driveFile, shareUrl ->
+        showDriveResourcePicker = false
+        viewModel.addResource(
+          title = driveFile.name,
+          url = shareUrl,
+          description = "Google Drive (${driveFile.workspaceType ?: driveFile.mimeType.substringAfterLast('/')})",
+          type = "google_drive",
+          fileName = driveFile.name,
+          mimeType = driveFile.mimeType,
+          sizeBytes = driveFile.sizeBytes,
+          onNotice = onShowMessage,
+        )
+      },
+      onShowMessage = onShowMessage,
+    )
+  }
 }
 
 @Composable
@@ -616,7 +658,8 @@ private fun WorkspacePostTab(
   submitting: Boolean,
   emptyTitle: String,
   emptyMessage: String,
-  onSubmit: (String, Uri?, PendingAudioAttachment?) -> Unit,
+  googleDriveRepository: GoogleDriveRepository?,
+  onSubmit: (String, Uri?, PendingAudioAttachment?, MediaAttachmentDto?) -> Unit,
   onToggleReaction: (String, String) -> Unit,
   onOpenProfile: (String) -> Unit,
   onShowMessage: (String) -> Unit,
@@ -629,6 +672,8 @@ private fun WorkspacePostTab(
   var attachedDocUri by remember { mutableStateOf<Uri?>(null) }
   var attachedDocName by remember { mutableStateOf<String?>(null) }
   var attachedAudio by remember { mutableStateOf<PendingAudioAttachment?>(null) }
+  var attachedDriveDoc by remember { mutableStateOf<MediaAttachmentDto?>(null) }
+  var showDrivePicker by remember { mutableStateOf(false) }
 
   val docPicker = rememberLauncherForActivityResult(
     ActivityResultContracts.OpenDocument(),
@@ -781,17 +826,19 @@ private fun WorkspacePostTab(
       value = draftText,
       onValueChange = { draftText = it },
       placeholder = placeholder,
-      canSendOverride = attachedDocUri != null || attachedAudio != null,
+      canSendOverride = attachedDocUri != null || attachedAudio != null || attachedDriveDoc != null,
       onSend = {
-        if ((draftText.isNotBlank() || attachedDocUri != null || attachedAudio != null) && !submitting) {
+        if ((draftText.isNotBlank() || attachedDocUri != null || attachedAudio != null || attachedDriveDoc != null) && !submitting) {
           val payloadText = draftText
           val payloadDoc = attachedDocUri
           val payloadAudio = attachedAudio
+          val payloadDrive = attachedDriveDoc
           draftText = ""
           attachedDocUri = null
           attachedDocName = null
           attachedAudio = null
-          onSubmit(payloadText, payloadDoc, payloadAudio)
+          attachedDriveDoc = null
+          onSubmit(payloadText, payloadDoc, payloadAudio, payloadDrive)
         }
       },
       sending = submitting,
@@ -826,6 +873,20 @@ private fun WorkspacePostTab(
             tint = colors.colorTextSecondary,
           )
         }
+        if (googleDriveRepository != null) {
+          IconButton(
+            onClick = { showDrivePicker = true },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("workspace_attach_drive_doc_btn"),
+          ) {
+            Icon(
+              imageVector = LucideIcons.CloudUpload,
+              contentDescription = "Attach Google Drive document",
+              tint = colors.colorAccent,
+            )
+          }
+        }
         IconButton(
           onClick = { audioPicker.launch(arrayOf("audio/*")) },
           modifier = Modifier
@@ -839,9 +900,39 @@ private fun WorkspacePostTab(
           )
         }
       },
-      headerContent = if (attachedDocUri != null || attachedAudio != null) {
+      headerContent = if (attachedDocUri != null || attachedAudio != null || attachedDriveDoc != null) {
         {
           Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            attachedDriveDoc?.let { driveDoc ->
+              LiquidGlassCapsule(
+                cornerRadius = 18.dp,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                  Icon(LucideIcons.CloudUpload, contentDescription = null, tint = colors.colorAccent, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(
+                    text = driveDoc.fileName ?: "Google Drive Document",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.colorTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  IconButton(
+                    onClick = { attachedDriveDoc = null },
+                    modifier = Modifier.size(28.dp),
+                  ) {
+                    Icon(LucideIcons.X, contentDescription = "Remove Drive attachment", tint = colors.colorTextSecondary, modifier = Modifier.size(16.dp))
+                  }
+                }
+              }
+            }
             attachedDocUri?.let {
               LiquidGlassCapsule(
                 cornerRadius = 18.dp,
@@ -893,6 +984,26 @@ private fun WorkspacePostTab(
           }
         }
       } else null,
+    )
+  }
+
+  if (showDrivePicker && googleDriveRepository != null) {
+    DriveAttachmentPickerDialog(
+      driveRepository = googleDriveRepository,
+      title = "Attach Google Drive Document",
+      onDismiss = { showDrivePicker = false },
+      onSelected = { driveFile, shareUrl ->
+        showDrivePicker = false
+        attachedDriveDoc = MediaAttachmentDto(
+          id = driveFile.id,
+          url = shareUrl,
+          mimeType = driveFile.mimeType,
+          fileName = driveFile.name,
+          sizeBytes = driveFile.sizeBytes,
+          mediaType = "google_drive",
+        )
+      },
+      onShowMessage = onShowMessage,
     )
   }
 }

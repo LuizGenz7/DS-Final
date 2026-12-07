@@ -85,6 +85,7 @@ fun IdeWorkspaceScreen(
   isAppDarkTheme: Boolean,
   onBack: () -> Unit,
   onOpenCloudProviders: () -> Unit = {},
+  onOpenGoogleDrive: () -> Unit = {},
   onShowMessage: (String) -> Unit,
 ) {
   val project by viewModel.project.collectAsStateWithLifecycle()
@@ -283,6 +284,12 @@ fun IdeWorkspaceScreen(
                     text = { Text("Tools → Cloud Development → Providers") },
                     leadingIcon = { Icon(LucideIcons.Network, contentDescription = null) },
                     onClick = { showMenu = false; onOpenCloudProviders() },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Google Drive (Backup · Sync · Import)") },
+                    leadingIcon = { Icon(LucideIcons.CloudUpload, contentDescription = null) },
+                    onClick = { showMenu = false; onOpenGoogleDrive() },
+                    modifier = Modifier.testTag("ide_menu_google_drive"),
                   )
                   DropdownMenuItem(
                     text = { Text("Builds & Artifacts") },

@@ -79,6 +79,7 @@ fun IdeProjectsScreen(
   onBack: () -> Unit,
   onOpenProject: (String) -> Unit,
   onOpenCloudProviders: () -> Unit = {},
+  onOpenGoogleDrive: () -> Unit = {},
   onShowMessage: (String) -> Unit,
 ) {
   val projects by viewModel.projects.collectAsStateWithLifecycle()
@@ -130,6 +131,14 @@ fun IdeProjectsScreen(
         title = "Code Workspaces",
         onBackClick = onBack,
         actions = {
+          IconButton(
+            onClick = onOpenGoogleDrive,
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("ide_google_drive_btn"),
+          ) {
+            Icon(LucideIcons.CloudUpload, contentDescription = "Google Drive Backups & Sync", tint = colors.colorAccent)
+          }
           IconButton(
             onClick = onOpenCloudProviders,
             modifier = Modifier
@@ -261,6 +270,17 @@ fun IdeProjectsScreen(
                   Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
                   Spacer(modifier = Modifier.width(4.dp))
                   Text("ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                  onClick = onOpenGoogleDrive,
+                  modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("ide_quick_drive_btn"),
+                ) {
+                  Icon(LucideIcons.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("Drive", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
               }
             }
