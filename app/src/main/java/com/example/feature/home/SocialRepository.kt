@@ -13,6 +13,7 @@ import com.example.core.database.ProfileEntity
 import com.example.core.database.needsAuthorHydration
 import com.example.core.database.toEntity
 import com.example.core.database.withAuthorFallback
+import com.example.core.network.AttachmentKind
 import com.example.core.network.CloudinaryUploader
 import com.example.core.network.CommentDto
 import com.example.core.network.DevSphereApiService
@@ -29,6 +30,13 @@ import com.example.core.sync.OutboxPostPayload
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
+
+data class PendingAudioAttachment(
+  val uri: Uri,
+  val durationMs: Long = 0L,
+  val waveform: List<Float> = emptyList(),
+  val fileName: String = "voice_note.m4a",
+)
 
 class SocialRepository(
   private val api: DevSphereApiService,
@@ -128,29 +136,61 @@ class SocialRepository(
     imageUris: List<Uri>,
     visibility: String = "public",
     communityId: String? = null,
+    audioAttachment: PendingAudioAttachment? = null,
   ): AppResult<Boolean> { // true = published immediately, false = queued offline
     val meta = tokenStorage.sessionMetadata.value
       ?: return AppResult.Error("AUTH_REQUIRED", "Sign in to publish posts.")
     val accountId = meta.accountId
     val uploadedAssets = mutableListOf<String>()
     val uploadedUrls = mutableListOf<MediaAttachmentDto>()
+    val uploadedExtraAssetIds = mutableListOf<String>()
+    val uploadedExtraDtos = mutableListOf<MediaAttachmentDto>()
 
     for (uri in imageUris) {
       when (val up = cloudinaryUploader.uploadImage(uri, purpose = if (communityId != null) "community" else "post")) {
         is AppResult.Success -> {
           uploadedAssets += up.data.assetId
-          uploadedUrls += MediaAttachmentDto(id = up.data.assetId, url = up.data.url)
+          uploadedUrls += MediaAttachmentDto(id = up.data.assetId, url = up.data.url, mediaType = "image")
+        }
+        is AppResult.Error -> return up
+      }
+    }
+
+    if (audioAttachment != null) {
+      val purpose = if (communityId != null) "community_audio" else "post_audio"
+      when (
+        val up = cloudinaryUploader.uploadAttachment(
+          uri = audioAttachment.uri,
+          purpose = purpose,
+          kind = AttachmentKind.AUDIO,
+        )
+      ) {
+        is AppResult.Success -> {
+          uploadedExtraAssetIds += up.data.assetId
+          uploadedExtraDtos += MediaAttachmentDto(
+            id = up.data.assetId,
+            url = up.data.url,
+            fileName = up.data.fileName ?: audioAttachment.fileName,
+            mimeType = up.data.mimeType ?: "audio/mp4",
+            sizeBytes = up.data.sizeBytes,
+            mediaType = "audio",
+            durationMs = audioAttachment.durationMs.takeIf { it > 0L },
+            waveform = audioAttachment.waveform.takeIf { it.isNotEmpty() },
+          )
         }
         is AppResult.Error -> return up
       }
     }
 
     val idempotencyKey = UUID.randomUUID().toString()
+    val effectiveText = text.trim().ifBlank { if (audioAttachment != null) "Voice note" else "" }
     val request = PostCreateRequestDto(
-      text = text.trim(),
+      text = effectiveText,
       imageAssetIds = uploadedAssets,
+      attachmentAssetIds = uploadedExtraAssetIds,
+      attachments = uploadedExtraDtos,
       visibility = visibility,
-      mentions = extractMentions(text),
+      mentions = extractMentions(effectiveText),
     )
 
     val res = safeApiCall {
@@ -164,7 +204,12 @@ class SocialRepository(
     return when (res) {
       is AppResult.Success -> {
         val mode = if (communityId != null) "community" else "personalized"
-        val entity = res.data.toEntity(accountId, mode, 0).withAuthorFallback(
+        val mergedDto = if (res.data.attachments.isEmpty() && uploadedExtraDtos.isNotEmpty()) {
+          res.data.copy(attachments = uploadedExtraDtos)
+        } else {
+          res.data
+        }
+        val entity = mergedDto.toEntity(accountId, mode, 0).withAuthorFallback(
           meta = meta,
           cachedProfiles = loadProfilesMap(listOf(res.data.author.id, accountId)),
           assumeSelfIfAuthorIdMissing = true,
@@ -174,7 +219,7 @@ class SocialRepository(
         AppResult.Success(true)
       }
       is AppResult.Error -> {
-        if (res.retryable && uploadedAssets.isEmpty()) {
+        if (res.retryable && uploadedAssets.isEmpty() && uploadedExtraAssetIds.isEmpty()) {
           val tempId = "pending_${idempotencyKey}"
           val mode = if (communityId != null) "community" else "personalized"
           val localKey = "$accountId::$mode::$tempId"
@@ -188,8 +233,8 @@ class SocialRepository(
               authorUsername = meta.username,
               authorDisplayName = meta.displayName,
               authorAvatarUrl = meta.avatarUrl,
-              text = text.trim(),
-              imagesJson = JsonCodec.encodeMedia(uploadedUrls),
+              text = effectiveText,
+              imagesJson = JsonCodec.encodeMedia(uploadedUrls + uploadedExtraDtos),
               visibility = visibility,
               communityId = communityId,
               createdAt = TimeUtils.nowIsoUtc(),
@@ -200,10 +245,12 @@ class SocialRepository(
           outboxManager.enqueueCreatePost(
             OutboxPostPayload(
               localKey = localKey,
-              text = text.trim(),
+              text = effectiveText,
               imageAssetIds = uploadedAssets,
+              attachmentAssetIds = uploadedExtraAssetIds,
+              attachments = uploadedExtraDtos,
               visibility = visibility,
-              mentions = extractMentions(text),
+              mentions = extractMentions(effectiveText),
               communityId = communityId,
               idempotencyKey = idempotencyKey,
             ),
@@ -217,11 +264,48 @@ class SocialRepository(
     }
   }
 
-  suspend fun addComment(postId: String, text: String, parentCommentId: String? = null): AppResult<Boolean> {
+  suspend fun addComment(
+    postId: String,
+    text: String,
+    parentCommentId: String? = null,
+    audioAttachment: PendingAudioAttachment? = null,
+  ): AppResult<Boolean> {
     val meta = tokenStorage.sessionMetadata.value
       ?: return AppResult.Error("AUTH_REQUIRED", "Sign in to comment.")
     val accountId = meta.accountId
-    val req = TextRequestDto(text = text.trim(), mentions = extractMentions(text))
+    val uploadedAssetIds = mutableListOf<String>()
+    val uploadedDtos = mutableListOf<MediaAttachmentDto>()
+    if (audioAttachment != null) {
+      when (
+        val up = cloudinaryUploader.uploadAttachment(
+          uri = audioAttachment.uri,
+          purpose = "comment_audio",
+          kind = AttachmentKind.AUDIO,
+        )
+      ) {
+        is AppResult.Success -> {
+          uploadedAssetIds += up.data.assetId
+          uploadedDtos += MediaAttachmentDto(
+            id = up.data.assetId,
+            url = up.data.url,
+            fileName = up.data.fileName ?: audioAttachment.fileName,
+            mimeType = up.data.mimeType ?: "audio/mp4",
+            sizeBytes = up.data.sizeBytes,
+            mediaType = "audio",
+            durationMs = audioAttachment.durationMs.takeIf { it > 0L },
+            waveform = audioAttachment.waveform.takeIf { it.isNotEmpty() },
+          )
+        }
+        is AppResult.Error -> return up
+      }
+    }
+    val effectiveText = text.trim().ifBlank { if (audioAttachment != null) "Voice comment" else "" }
+    val req = TextRequestDto(
+      text = effectiveText,
+      mentions = extractMentions(effectiveText),
+      attachmentAssetIds = uploadedAssetIds,
+      attachments = uploadedDtos,
+    )
     val res = safeApiCall {
       if (!parentCommentId.isNullOrBlank()) {
         api.replyComment(parentCommentId, req)
@@ -232,7 +316,12 @@ class SocialRepository(
 
     return when (res) {
       is AppResult.Success -> {
-        val commentEntity = res.data.toEntity(accountId).withAuthorFallback(
+        val mergedDto = if (res.data.attachments.isEmpty() && uploadedDtos.isNotEmpty()) {
+          res.data.copy(attachments = uploadedDtos)
+        } else {
+          res.data
+        }
+        val commentEntity = mergedDto.toEntity(accountId).withAuthorFallback(
           meta = meta,
           cachedProfiles = loadProfilesMap(listOf(res.data.author.id, accountId)),
           assumeSelfIfAuthorIdMissing = true,
@@ -241,7 +330,7 @@ class SocialRepository(
         AppResult.Success(true)
       }
       is AppResult.Error -> {
-        if (res.retryable) {
+        if (res.retryable && uploadedAssetIds.isEmpty()) {
           val tempId = "pending_${UUID.randomUUID()}"
           val localKey = "$accountId::$tempId"
           postDao.upsertComments(
@@ -256,7 +345,8 @@ class SocialRepository(
                 authorUsername = meta.username,
                 authorDisplayName = meta.displayName,
                 authorAvatarUrl = meta.avatarUrl,
-                text = text.trim(),
+                text = effectiveText,
+                attachmentsJson = JsonCodec.encodeMedia(uploadedDtos),
                 createdAt = TimeUtils.nowIsoUtc(),
                 pendingSync = true,
               ),
@@ -267,8 +357,10 @@ class SocialRepository(
               localKey = localKey,
               postId = postId,
               parentCommentId = parentCommentId,
-              text = text.trim(),
+              text = effectiveText,
               mentions = req.mentions,
+              attachmentAssetIds = uploadedAssetIds,
+              attachments = uploadedDtos,
             ),
           )
           AppResult.Success(false)

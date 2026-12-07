@@ -1,5 +1,7 @@
 package com.example.feature.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,13 +21,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,11 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.core.common.ThemeMode
+import com.example.core.designsystem.DevSphereAvatar
 import com.example.core.designsystem.DevSphereCard
 import com.example.core.designsystem.DevSphereChip
 import com.example.core.designsystem.DevSphereEmptyState
@@ -48,6 +56,7 @@ import com.example.core.designsystem.DevSphereInlineError
 import com.example.core.designsystem.DevSphereSkeletonCard
 import com.example.core.designsystem.DevSphereTopBar
 import com.example.core.designsystem.LucideIcons
+import com.example.core.designsystem.PrimaryActionButton
 import com.example.core.security.AuthSessionMetadata
 import com.example.ui.theme.DevSphereTheme
 
@@ -60,6 +69,7 @@ fun SettingsScreen(
   onOpenSessions: () -> Unit,
   onOpenSupport: () -> Unit,
   onOpenAssistant: () -> Unit,
+  onOpenCloudProviders: () -> Unit,
   onOpenLegal: () -> Unit,
   onSignedOut: () -> Unit,
   onShowMessage: (String) -> Unit,
@@ -67,8 +77,16 @@ fun SettingsScreen(
   val settings by viewModel.userSettings.collectAsStateWithLifecycle()
   val pendingCount by viewModel.pendingOutboxCount.collectAsStateWithLifecycle()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val gitHubStatus by viewModel.gitHubStatus.collectAsStateWithLifecycle()
   val colors = DevSphereTheme.colors
+  val context = LocalContext.current
   var showAboutDialog by remember { mutableStateOf(false) }
+
+  LaunchedEffect(sessionMetadata?.accountId) {
+    if (sessionMetadata != null) {
+      viewModel.refreshGitHubStatus()
+    }
+  }
 
   Column(
     modifier = Modifier
@@ -132,6 +150,126 @@ fun SettingsScreen(
           }
         }
 
+        Text("Integrations", style = MaterialTheme.typography.titleSmall, color = colors.colorTextSecondary)
+        DevSphereCard {
+          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(LucideIcons.FolderGit2, contentDescription = null, tint = colors.colorAccent, modifier = Modifier.size(22.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text("GitHub", style = MaterialTheme.typography.titleSmall, color = colors.colorTextPrimary)
+                Text(
+                  text = if (gitHubStatus.connected) "Official OAuth account linked" else "Connect your repositories, branches, PRs & Actions",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = colors.colorTextSecondary,
+                )
+              }
+              Surface(
+                color = if (gitHubStatus.connected) colors.colorAccentContainer else colors.colorSurfaceElevated,
+                shape = RoundedCornerShape(8.dp),
+              ) {
+                Text(
+                  text = if (gitHubStatus.connected) "Connected" else "Not Linked",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (gitHubStatus.connected) colors.colorSuccess else colors.colorTextSecondary,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
+
+            if (gitHubStatus.connected) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .background(colors.colorSurfaceElevated, RoundedCornerShape(12.dp))
+                  .padding(12.dp),
+              ) {
+                DevSphereAvatar(
+                  displayName = gitHubStatus.displayName ?: gitHubStatus.username ?: "GitHub",
+                  imageUrl = gitHubStatus.avatarUrl,
+                  size = 42.dp,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = gitHubStatus.displayName?.takeIf { it.isNotBlank() } ?: "@${gitHubStatus.username ?: "github"}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.colorTextPrimary,
+                  )
+                  gitHubStatus.username?.takeIf { it.isNotBlank() }?.let { handle ->
+                    Text("@${handle.removePrefix("@")}", style = MaterialTheme.typography.labelMedium, color = colors.colorAccent)
+                  }
+                  if (gitHubStatus.scopes.isNotEmpty()) {
+                    Text(
+                      text = "Scopes: ${gitHubStatus.scopes.joinToString(", ")}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = colors.colorTextTertiary,
+                    )
+                  }
+                }
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                  onClick = { viewModel.refreshGitHubStatus() },
+                  enabled = !uiState.githubBusy,
+                  modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_github_refresh_btn"),
+                ) {
+                  if (uiState.githubBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                  } else {
+                    Text("Refresh")
+                  }
+                }
+                OutlinedButton(
+                  onClick = { viewModel.disconnectGitHub(onShowMessage) },
+                  enabled = !uiState.githubBusy,
+                  modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_github_disconnect_btn"),
+                ) {
+                  Text("Disconnect", color = colors.colorError)
+                }
+              }
+            } else {
+              Text(
+                text = "Sign in with GitHub's official authorization flow. Tokens remain securely on the DevSphere server.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.colorTextSecondary,
+              )
+              PrimaryActionButton(
+                text = if (uiState.githubBusy) "Opening GitHub..." else "Connect GitHub",
+                enabled = !uiState.githubBusy,
+                onClick = {
+                  viewModel.connectGitHubOAuth(
+                    onLaunchUrl = { url ->
+                      runCatching {
+                        context.startActivity(
+                          Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                      }.onFailure {
+                        onShowMessage("Could not open browser for GitHub authorization.")
+                      }
+                    },
+                    onNotice = onShowMessage,
+                  )
+                },
+                modifier = Modifier.fillMaxWidth().testTag("settings_github_connect_btn"),
+              )
+            }
+
+            HorizontalDivider(color = colors.colorDivider)
+            SettingsNavRow(
+              icon = LucideIcons.Network,
+              title = "Cloud Development Providers",
+              subtitle = "Configure Daytona Cloud, E2B Cloud & GitHub Actions defaults",
+              onClick = onOpenCloudProviders,
+              testTag = "settings_cloud_providers_row",
+            )
+          }
+        }
+
         Text("Tools & Account", style = MaterialTheme.typography.titleSmall, color = colors.colorTextSecondary)
         DevSphereCard {
           Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -181,32 +319,32 @@ fun SettingsScreen(
           }
         }
 
-  if (showAboutDialog) {
-    androidx.compose.material3.AlertDialog(
-      onDismissRequest = { showAboutDialog = false },
-      title = { Text("About DevSphere", color = colors.colorTextPrimary) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          Text(
-            text = "DevSphere is a production-grade developer social network and project workflow management platform. It empowers engineers with real-time collaboration, offline-first Room & WorkManager synchronization, smart Gemini AI code assistance, developer profiles, community discussions, and direct messaging.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.colorTextPrimary,
-          )
-          Text(
-            text = "A Tech Generative Universe Product",
-            style = MaterialTheme.typography.titleSmall,
-            color = colors.colorAccent,
+        if (showAboutDialog) {
+          androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showAboutDialog = false },
+            title = { Text("About DevSphere", color = colors.colorTextPrimary) },
+            text = {
+              Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                  text = "DevSphere is a production-grade developer social network and project workflow management platform. It empowers engineers with real-time collaboration, offline-first Room & WorkManager synchronization, smart Gemini AI code assistance, developer profiles, community discussions, and direct messaging.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = colors.colorTextPrimary,
+                )
+                Text(
+                  text = "A Tech Generative Universe Product",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = colors.colorAccent,
+                )
+              }
+            },
+            confirmButton = {
+              TextButton(onClick = { showAboutDialog = false }) {
+                Text("Close", color = colors.colorAccent)
+              }
+            },
+            containerColor = colors.colorSurfaceElevated,
           )
         }
-      },
-      confirmButton = {
-        androidx.compose.material3.TextButton(onClick = { showAboutDialog = false }) {
-          Text("Close", color = colors.colorAccent)
-        }
-      },
-      containerColor = colors.colorSurfaceElevated,
-    )
-  }
 
         Text("Offline Sync & Storage", style = MaterialTheme.typography.titleSmall, color = colors.colorTextSecondary)
         DevSphereCard {
@@ -278,12 +416,14 @@ private fun SettingsNavRow(
   title: String,
   subtitle: String,
   onClick: () -> Unit,
+  testTag: String? = null,
 ) {
   val colors = DevSphereTheme.colors
   Row(
     modifier = Modifier
       .fillMaxWidth()
       .minimumInteractiveComponentSize()
+      .let { m -> if (testTag != null) m.testTag(testTag) else m }
       .clickable(onClick = onClick)
       .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically,

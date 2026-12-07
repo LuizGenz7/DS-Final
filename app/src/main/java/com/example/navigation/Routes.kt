@@ -29,6 +29,11 @@ sealed interface DevSphereRoute {
   @Serializable data object MyApplicationsRoute : DevSphereRoute
   @Serializable data class ProjectWorkspaceRoute(val projectId: String) : DevSphereRoute
 
+  // Code Workspace IDE
+  @Serializable data object IdeProjectsRoute : DevSphereRoute
+  @Serializable data class IdeWorkspaceRoute(val projectId: String) : DevSphereRoute
+  @Serializable data object CloudProvidersRoute : DevSphereRoute
+
   // Messaging
   @Serializable data class ChatRoute(val conversationId: String) : DevSphereRoute
 

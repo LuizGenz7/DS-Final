@@ -454,6 +454,9 @@ data class MediaAttachmentDto(
   val fileName: String? = null,
   val sizeBytes: Long? = null,
   val mediaType: String? = null,
+  val durationMs: Long? = null,
+  val waveform: List<Float>? = null,
+  val uploadProgress: Float? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -480,6 +483,7 @@ data class PostDto(
   val author: AuthorSummaryDto = AuthorSummaryDto(),
   val text: String = "",
   val images: List<MediaAttachmentDto> = emptyList(),
+  val attachments: List<MediaAttachmentDto> = emptyList(),
   val hashtags: List<String> = emptyList(),
   val mentions: List<String> = emptyList(),
   val visibility: String = "public",
@@ -507,6 +511,8 @@ data class FeedResponseDto(
 data class PostCreateRequestDto(
   val text: String,
   val imageAssetIds: List<String> = emptyList(),
+  val attachmentAssetIds: List<String> = emptyList(),
+  val attachments: List<MediaAttachmentDto> = emptyList(),
   val visibility: String = "public",
   val mentions: List<String> = emptyList(),
 )
@@ -515,6 +521,8 @@ data class PostCreateRequestDto(
 data class TextRequestDto(
   val text: String,
   val mentions: List<String> = emptyList(),
+  val attachmentAssetIds: List<String> = emptyList(),
+  val attachments: List<MediaAttachmentDto> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -533,6 +541,7 @@ data class CommentDto(
   val parentCommentId: String? = null,
   val author: AuthorSummaryDto = AuthorSummaryDto(),
   val text: String = "",
+  val attachments: List<MediaAttachmentDto> = emptyList(),
   val mentions: List<String> = emptyList(),
   val likeCount: Int = 0,
   val replyCount: Int = 0,
@@ -841,6 +850,7 @@ data class ProjectDiscussionRequestDto(
   val text: String,
   val imageAssetIds: List<String> = emptyList(),
   val attachmentAssetIds: List<String> = emptyList(),
+  val attachments: List<MediaAttachmentDto> = emptyList(),
   val type: String = "progress",
 )
 
@@ -1248,4 +1258,34 @@ data class SupporterPreferencesDto(
   val publicName: String? = null,
   val anonymous: Boolean = false,
   val displaySupporterBadge: Boolean = false,
+)
+
+// ==================== INTEGRATIONS (GITHUB OAUTH) ====================
+
+@JsonClass(generateAdapter = true)
+data class GitHubOAuthStartRequestDto(
+  val returnUri: String = "devsphere://integrations/github/callback",
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubOAuthStartResponseDto(
+  val authorizeUrl: String = "",
+  val state: String = "",
+  val scopes: List<String> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubOAuthCompleteRequestDto(
+  val code: String = "",
+  val state: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubIntegrationStatusDto(
+  val connected: Boolean = false,
+  val username: String? = null,
+  val displayName: String? = null,
+  val avatarUrl: String? = null,
+  val scopes: List<String> = emptyList(),
+  val connectedAt: String? = null,
 )

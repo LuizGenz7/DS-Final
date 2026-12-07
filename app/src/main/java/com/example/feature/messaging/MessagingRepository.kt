@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 data class PendingChatAttachment(
   val localId: String = UUID.randomUUID().toString(),
@@ -44,6 +45,8 @@ data class PendingChatAttachment(
   val fileName: String,
   val mimeType: String? = null,
   val sizeBytes: Long = 0L,
+  val durationMs: Long? = null,
+  val waveform: List<Float>? = null,
 )
 
 data class ReplyTarget(
@@ -510,8 +513,12 @@ class MessagingRepository(
           mediaType = when (att.kind) {
             AttachmentKind.IMAGE -> "image"
             AttachmentKind.VIDEO -> "video"
+            AttachmentKind.AUDIO -> "audio"
             AttachmentKind.DOCUMENT -> "document"
           },
+          durationMs = att.durationMs,
+          waveform = att.waveform,
+          uploadProgress = 0.05f,
         )
       }
     }
@@ -533,44 +540,36 @@ class MessagingRepository(
     )
     dao.upsertMessage(optimistic)
 
+    val effectiveAttachments = if (attachments.isNotEmpty()) {
+      attachments
+    } else if (existingLocalMessage != null) {
+      initialMedia.filter { !it.url.startsWith("http", ignoreCase = true) && it.url.isNotBlank() }.map { dto ->
+        val kind = when (dto.mediaType?.lowercase()) {
+          "audio" -> AttachmentKind.AUDIO
+          "video" -> AttachmentKind.VIDEO
+          "document" -> AttachmentKind.DOCUMENT
+          else -> AttachmentKind.IMAGE
+        }
+        PendingChatAttachment(
+          localId = dto.id.ifBlank { UUID.randomUUID().toString() },
+          uri = Uri.parse(dto.url),
+          kind = kind,
+          fileName = dto.fileName ?: "attachment",
+          mimeType = dto.mimeType,
+          sizeBytes = dto.sizeBytes ?: 0L,
+          durationMs = dto.durationMs,
+          waveform = dto.waveform,
+        )
+      }
+    } else {
+      emptyList()
+    }
+
     val uploadedDtos = mutableListOf<MediaAttachmentDto>()
     val uploadedImageAssetIds = mutableListOf<String>()
     val uploadedAttachmentAssetIds = mutableListOf<String>()
 
-    if (attachments.isNotEmpty()) {
-      val uploader = cloudinaryUploader
-        ?: return AppResult.Error("UPLOAD_UNAVAILABLE", "Media uploader is unavailable.")
-      for (att in attachments) {
-        val purpose = when (att.kind) {
-          AttachmentKind.IMAGE -> "chat_image"
-          AttachmentKind.VIDEO -> "chat_video"
-          AttachmentKind.DOCUMENT -> "chat_document"
-        }
-        when (val up = uploader.uploadAttachment(att.uri, purpose = purpose, kind = att.kind)) {
-          is AppResult.Error -> {
-            dao.updateMessageStatus(localId, "failed")
-            return up
-          }
-          is AppResult.Success -> {
-            uploadedAttachmentAssetIds.add(up.data.assetId)
-            if (att.kind == AttachmentKind.IMAGE) {
-              uploadedImageAssetIds.add(up.data.assetId)
-            }
-            uploadedDtos.add(
-              MediaAttachmentDto(
-                id = up.data.assetId,
-                url = up.data.url,
-                fileName = up.data.fileName ?: att.fileName,
-                mimeType = up.data.mimeType ?: att.mimeType,
-                sizeBytes = up.data.sizeBytes ?: att.sizeBytes,
-                mediaType = up.data.mediaType,
-              ),
-            )
-          }
-        }
-      }
-      dao.upsertMessage(optimistic.copy(attachmentsJson = JsonCodec.encodeMedia(uploadedDtos)))
-    } else if (existingLocalMessage != null) {
+    if (existingLocalMessage != null && attachments.isEmpty()) {
       initialMedia.filter { it.url.startsWith("http", ignoreCase = true) }.forEach { dto ->
         uploadedDtos.add(dto)
         if (dto.id.isNotBlank()) {
@@ -580,6 +579,66 @@ class MessagingRepository(
           }
         }
       }
+    }
+
+    if (effectiveAttachments.isNotEmpty()) {
+      val uploader = cloudinaryUploader
+        ?: return AppResult.Error("UPLOAD_UNAVAILABLE", "Media uploader is unavailable.")
+      val mutableProgressMedia = initialMedia.toMutableList()
+      for ((idx, att) in effectiveAttachments.withIndex()) {
+        val purpose = when (att.kind) {
+          AttachmentKind.IMAGE -> "chat_image"
+          AttachmentKind.VIDEO -> "chat_video"
+          AttachmentKind.AUDIO -> "chat_audio"
+          AttachmentKind.DOCUMENT -> "chat_document"
+        }
+        var lastReported = 0f
+        val up = kotlinx.coroutines.coroutineScope {
+          uploader.uploadAttachment(
+            uri = att.uri,
+            purpose = purpose,
+            kind = att.kind,
+            onProgress = { pct ->
+              if (pct - lastReported >= 0.15f || pct >= 0.99f) {
+                lastReported = pct
+                val targetIndex = mutableProgressMedia.indexOfFirst { it.id == att.localId }.takeIf { it >= 0 } ?: idx
+                if (targetIndex in mutableProgressMedia.indices) {
+                  mutableProgressMedia[targetIndex] = mutableProgressMedia[targetIndex].copy(uploadProgress = pct)
+                  val encoded = JsonCodec.encodeMedia(mutableProgressMedia)
+                  launch(kotlinx.coroutines.Dispatchers.IO) {
+                    dao.upsertMessage(optimistic.copy(attachmentsJson = encoded))
+                  }
+                }
+              }
+            },
+          )
+        }
+        when (up) {
+          is AppResult.Error -> {
+            dao.updateMessageStatus(localId, "failed")
+            return up
+          }
+          is AppResult.Success -> {
+            uploadedAttachmentAssetIds.add(up.data.assetId)
+            if (att.kind == AttachmentKind.IMAGE) {
+              uploadedImageAssetIds.add(up.data.assetId)
+            }
+            val uploadedDto = MediaAttachmentDto(
+              id = up.data.assetId,
+              url = up.data.url,
+              fileName = up.data.fileName ?: att.fileName,
+              mimeType = up.data.mimeType ?: att.mimeType,
+              sizeBytes = up.data.sizeBytes ?: att.sizeBytes,
+              mediaType = up.data.mediaType,
+              durationMs = att.durationMs,
+              waveform = att.waveform,
+              uploadProgress = null,
+            )
+            uploadedDtos.add(uploadedDto)
+          }
+        }
+      }
+      dao.upsertMessage(optimistic.copy(attachmentsJson = JsonCodec.encodeMedia(uploadedDtos)))
     }
 
     val effReplyId = optimistic.replyToMessageId
@@ -620,8 +679,19 @@ class MessagingRepository(
             fallbackClientMessageId = clientMsgId,
           )
         }
+        val mergedAttachments = if (res.data.attachments.isNotEmpty()) {
+          res.data.attachments.mapIndexed { idx, srv ->
+            val local = uploadedDtos.firstOrNull { it.id == srv.id || it.url == srv.url } ?: uploadedDtos.getOrNull(idx)
+            srv.copy(
+              durationMs = srv.durationMs ?: local?.durationMs,
+              waveform = srv.waveform?.takeIf { it.isNotEmpty() } ?: local?.waveform,
+            )
+          }
+        } else {
+          uploadedDtos.ifEmpty { initialMedia }
+        }
         val persisted = mapped.copy(
-          attachmentsJson = if (res.data.attachments.isNotEmpty()) mapped.attachmentsJson else JsonCodec.encodeMedia(uploadedDtos.ifEmpty { initialMedia }),
+          attachmentsJson = JsonCodec.encodeMedia(mergedAttachments),
           replyToMessageId = mapped.replyToMessageId ?: effReplyId,
           replyToSenderName = mapped.replyToSenderName ?: effReplySender,
           replyToText = mapped.replyToText ?: effReplyText,
@@ -629,7 +699,8 @@ class MessagingRepository(
         dao.upsertMessage(persisted)
         val preview = persisted.text.ifBlank {
           cleanText.ifBlank {
-            when (uploadedDtos.firstOrNull()?.mediaType) {
+            when (mergedAttachments.firstOrNull()?.mediaType) {
+              "audio" -> "Sent a voice note"
               "video" -> "Sent a video"
               "document" -> "Sent a document"
               else -> "Sent an image"

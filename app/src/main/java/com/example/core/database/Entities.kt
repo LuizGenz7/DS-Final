@@ -148,6 +148,7 @@ data class CommentEntity(
   val likeCount: Int = 0,
   val replyCount: Int = 0,
   val liked: Boolean = false,
+  val attachmentsJson: String = "[]",
   val reactionsJson: String = "[]",
   val repliesJson: String = "[]",
   val createdAt: String = "",
@@ -409,3 +410,179 @@ data class SyncStateEntity(
   val hasMore: Boolean = false,
   val lastSyncedAtMillis: Long = 0L,
 )
+
+@Entity(
+  tableName = "workspace_projects",
+  indices = [
+    Index(value = ["accountId", "updatedAtMillis"]),
+    Index(value = ["linkedRemoteProjectId"]),
+  ],
+)
+data class WorkspaceProjectEntity(
+  @PrimaryKey val id: String,
+  val accountId: String,
+  val linkedRemoteProjectId: String? = null,
+  val name: String,
+  val description: String = "",
+  val primaryLanguageId: String = "html",
+  val detectedFramework: String? = null,
+  val activeFileId: String? = null,
+  val environmentType: String = "auto",
+  val packageManager: String? = null,
+  val cloudRunnerUrl: String? = null,
+  val lastPreviewMode: String? = null,
+  val cloudProvider: String = "auto", // auto | daytona | e2b | custom_runner
+  val buildProvider: String = "github_actions", // github_actions | cloud_runner
+  val sandboxId: String? = null,
+  val sandboxStatus: String? = null, // running | stopped | paused | expired | error
+  val sandboxWorkingDir: String? = null,
+  val runtimeImage: String? = null,
+  val installedSdksJson: String? = null,
+  val previewAccessUrl: String? = null,
+  val previewPort: Int? = null,
+  val lastSyncedAtMillis: Long = 0L,
+  val autoShutdownMinutes: Int = 30,
+  val githubRepoFullName: String? = null,
+  val githubBranch: String? = null,
+  val githubWorkflowId: String? = null,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "workspace_files",
+  indices = [
+    Index(value = ["accountId", "projectId"]),
+    Index(value = ["projectId", "path"], unique = true),
+  ],
+)
+data class WorkspaceFileEntity(
+  @PrimaryKey val id: String,
+  val projectId: String,
+  val accountId: String,
+  val path: String,
+  val name: String,
+  val parentPath: String = "",
+  val isDirectory: Boolean = false,
+  val languageId: String = "plaintext",
+  val content: String = "",
+  val savedContent: String = "",
+  val cursorPosition: Int = 0,
+  val isOpenTab: Boolean = false,
+  val tabOrder: Int = 0,
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+) {
+  val isDirty: Boolean
+    get() = !isDirectory && content != savedContent
+}
+
+@Entity(
+  tableName = "workspace_run_logs",
+  indices = [Index(value = ["accountId", "projectId", "createdAtMillis"])],
+)
+data class WorkspaceRunLogEntity(
+  @PrimaryKey val id: String,
+  val projectId: String,
+  val accountId: String,
+  val command: String,
+  val languageId: String,
+  val executionMode: String,
+  val stdout: String = "",
+  val stderr: String = "",
+  val exitCode: Int = 0,
+  val durationMs: Long = 0L,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "workspace_build_artifacts",
+  indices = [Index(value = ["accountId", "projectId", "createdAtMillis"])],
+)
+data class WorkspaceBuildArtifactEntity(
+  @PrimaryKey val id: String,
+  val projectId: String,
+  val accountId: String,
+  val targetPlatform: String,
+  val buildCommand: String,
+  val status: String, // RUNNING | SUCCESS | FAILED | CANCELLED
+  val artifactFileName: String? = null,
+  val artifactLocalPath: String? = null,
+  val artifactSizeBytes: Long = 0L,
+  val sha256: String? = null,
+  val logs: String = "",
+  val provider: String = "cloud_runner", // github_actions | daytona | e2b | custom_runner
+  val workflowRunId: String? = null,
+  val workflowName: String? = null,
+  val repositoryFullName: String? = null,
+  val branchName: String? = null,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "cloud_provider_configs")
+data class CloudProviderConfigEntity(
+  @PrimaryKey val providerId: String, // daytona | e2b | github_actions | custom_runner
+  val authMode: String = "direct_byok", // backend_proxy | direct_byok
+  val apiBaseUrl: String = "",
+  val connected: Boolean = false,
+  val accountLabel: String? = null,
+  val healthStatus: String = "Disconnected",
+  val usageSummaryJson: String? = null,
+  val runtimeAvailabilityJson: String? = null,
+  val lastCheckedAtMillis: Long = 0L,
+  val lastError: String? = null,
+)
+
+@Entity(
+  tableName = "ide_api_requests",
+  indices = [Index(value = ["accountId", "projectId", "updatedAtMillis"])],
+)
+data class IdeApiRequestEntity(
+  @PrimaryKey val id: String,
+  val projectId: String,
+  val accountId: String,
+  val name: String,
+  val method: String = "GET",
+  val url: String,
+  val headersJson: String = "{}",
+  val authType: String = "none", // none | bearer | api_key | basic (secrets live ONLY in CloudCredentialsVault)
+  val body: String = "",
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "ide_code_snippets",
+  indices = [Index(value = ["accountId", "languageId", "updatedAtMillis"])],
+)
+data class IdeCodeSnippetEntity(
+  @PrimaryKey val id: String,
+  val accountId: String,
+  val title: String,
+  val languageId: String,
+  val category: String = "General",
+  val description: String = "",
+  val code: String,
+  val isBuiltIn: Boolean = false,
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "ide_ssh_profiles",
+  indices = [Index(value = ["accountId", "projectId", "updatedAtMillis"])],
+)
+data class IdeSshProfileEntity(
+  @PrimaryKey val id: String,
+  val projectId: String,
+  val accountId: String,
+  val name: String,
+  val host: String,
+  val port: Int = 22,
+  val username: String,
+  val authMethod: String = "key", // key | password | agent_via_sandbox (secrets live ONLY in CloudCredentialsVault)
+  val remoteDeployPath: String = "/var/www/app",
+  val lastStatusNote: String? = null,
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+
+
+

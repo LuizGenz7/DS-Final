@@ -27,6 +27,7 @@ import com.example.core.network.TextRequestDto
 import com.example.core.network.TransferOwnershipRequestDto
 import com.example.core.network.safeApiCall
 import com.example.core.security.AuthSessionStorage
+import com.example.feature.home.PendingAudioAttachment
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 
@@ -270,8 +271,9 @@ class ProjectRepository(
     text: String,
     type: String = "question",
     documentUri: Uri? = null,
+    audioAttachment: PendingAudioAttachment? = null,
   ): AppResult<ProjectDiscussionItemDto> {
-    var uploadedAttachment: MediaAttachmentDto? = null
+    val uploadedAttachments = mutableListOf<MediaAttachmentDto>()
     if (documentUri != null) {
       when (
         val up = cloudinaryUploader.uploadAttachment(
@@ -281,13 +283,36 @@ class ProjectRepository(
         )
       ) {
         is AppResult.Success -> {
-          uploadedAttachment = MediaAttachmentDto(
+          uploadedAttachments += MediaAttachmentDto(
             id = up.data.assetId,
             url = up.data.url,
             mimeType = up.data.mimeType,
             fileName = up.data.fileName,
             sizeBytes = up.data.sizeBytes,
             mediaType = up.data.mediaType,
+          )
+        }
+        is AppResult.Error -> return up
+      }
+    }
+    if (audioAttachment != null) {
+      when (
+        val up = cloudinaryUploader.uploadAttachment(
+          uri = audioAttachment.uri,
+          purpose = "project_discussion_audio",
+          kind = AttachmentKind.AUDIO,
+        )
+      ) {
+        is AppResult.Success -> {
+          uploadedAttachments += MediaAttachmentDto(
+            id = up.data.assetId,
+            url = up.data.url,
+            mimeType = up.data.mimeType ?: "audio/mp4",
+            fileName = up.data.fileName ?: audioAttachment.fileName,
+            sizeBytes = up.data.sizeBytes,
+            mediaType = "audio",
+            durationMs = audioAttachment.durationMs.takeIf { it > 0L },
+            waveform = audioAttachment.waveform.takeIf { it.isNotEmpty() },
           )
         }
         is AppResult.Error -> return up
@@ -298,13 +323,31 @@ class ProjectRepository(
         projectId,
         ProjectDiscussionRequestDto(
           text = text.trim(),
-          attachmentAssetIds = listOfNotNull(uploadedAttachment?.id),
+          attachmentAssetIds = uploadedAttachments.map { it.id },
+          attachments = uploadedAttachments,
           type = type,
         ),
       )
     }
-    return if (res is AppResult.Success && uploadedAttachment != null && res.data.attachments.isEmpty()) {
-      AppResult.Success(res.data.copy(attachments = listOf(uploadedAttachment)))
+    return if (res is AppResult.Success && uploadedAttachments.isNotEmpty()) {
+      val serverItems = res.data.attachments
+      val merged = if (serverItems.isEmpty()) {
+        uploadedAttachments
+      } else {
+        serverItems.map { srv ->
+          val local = uploadedAttachments.firstOrNull { it.id == srv.id || it.url == srv.url }
+          if (local != null) {
+            srv.copy(
+              mediaType = srv.mediaType ?: local.mediaType,
+              durationMs = srv.durationMs ?: local.durationMs,
+              waveform = srv.waveform ?: local.waveform,
+            )
+          } else {
+            srv
+          }
+        }
+      }
+      AppResult.Success(res.data.copy(attachments = merged))
     } else {
       res
     }
@@ -315,8 +358,9 @@ class ProjectRepository(
     text: String,
     type: String = "progress",
     documentUri: Uri? = null,
+    audioAttachment: PendingAudioAttachment? = null,
   ): AppResult<ProjectDiscussionItemDto> {
-    var uploadedAttachment: MediaAttachmentDto? = null
+    val uploadedAttachments = mutableListOf<MediaAttachmentDto>()
     if (documentUri != null) {
       when (
         val up = cloudinaryUploader.uploadAttachment(
@@ -326,7 +370,7 @@ class ProjectRepository(
         )
       ) {
         is AppResult.Success -> {
-          uploadedAttachment = MediaAttachmentDto(
+          uploadedAttachments += MediaAttachmentDto(
             id = up.data.assetId,
             url = up.data.url,
             mimeType = up.data.mimeType,
@@ -338,18 +382,59 @@ class ProjectRepository(
         is AppResult.Error -> return up
       }
     }
+    if (audioAttachment != null) {
+      when (
+        val up = cloudinaryUploader.uploadAttachment(
+          uri = audioAttachment.uri,
+          purpose = "project_update_audio",
+          kind = AttachmentKind.AUDIO,
+        )
+      ) {
+        is AppResult.Success -> {
+          uploadedAttachments += MediaAttachmentDto(
+            id = up.data.assetId,
+            url = up.data.url,
+            mimeType = up.data.mimeType ?: "audio/mp4",
+            fileName = up.data.fileName ?: audioAttachment.fileName,
+            sizeBytes = up.data.sizeBytes,
+            mediaType = "audio",
+            durationMs = audioAttachment.durationMs.takeIf { it > 0L },
+            waveform = audioAttachment.waveform.takeIf { it.isNotEmpty() },
+          )
+        }
+        is AppResult.Error -> return up
+      }
+    }
     val res = safeApiCall {
       api.createProjectUpdate(
         projectId,
         ProjectDiscussionRequestDto(
           text = text.trim(),
-          attachmentAssetIds = listOfNotNull(uploadedAttachment?.id),
+          attachmentAssetIds = uploadedAttachments.map { it.id },
+          attachments = uploadedAttachments,
           type = type,
         ),
       )
     }
-    return if (res is AppResult.Success && uploadedAttachment != null && res.data.attachments.isEmpty()) {
-      AppResult.Success(res.data.copy(attachments = listOf(uploadedAttachment)))
+    return if (res is AppResult.Success && uploadedAttachments.isNotEmpty()) {
+      val serverItems = res.data.attachments
+      val merged = if (serverItems.isEmpty()) {
+        uploadedAttachments
+      } else {
+        serverItems.map { srv ->
+          val local = uploadedAttachments.firstOrNull { it.id == srv.id || it.url == srv.url }
+          if (local != null) {
+            srv.copy(
+              mediaType = srv.mediaType ?: local.mediaType,
+              durationMs = srv.durationMs ?: local.durationMs,
+              waveform = srv.waveform ?: local.waveform,
+            )
+          } else {
+            srv
+          }
+        }
+      }
+      AppResult.Success(res.data.copy(attachments = merged))
     } else {
       res
     }

@@ -1861,4 +1861,143 @@ object LucideIcons {
         horizontalLineToRelative(6f)
       }.build()
   }
+
+  val GitBranch: ImageVector by lazy {
+    builder("GitBranch")
+      .strokePath {
+        moveTo(6f, 3f)
+        verticalLineToRelative(12f)
+      }
+      .strokePath {
+        moveTo(18f, 6f)
+        moveToRelative(-3f, 0f)
+        arcToRelative(3f, 3f, 0f, true, true, 6f, 0f)
+        arcToRelative(3f, 3f, 0f, true, true, -6f, 0f)
+      }
+      .strokePath {
+        moveTo(6f, 18f)
+        moveToRelative(-3f, 0f)
+        arcToRelative(3f, 3f, 0f, true, true, 6f, 0f)
+        arcToRelative(3f, 3f, 0f, true, true, -6f, 0f)
+      }
+      .strokePath {
+        moveTo(18f, 9f)
+        arcToRelative(9f, 9f, 0f, false, true, -9f, 9f)
+      }.build()
+  }
+
+  val Layers: ImageVector by lazy {
+    builder("Layers")
+      .strokePath {
+        moveTo(12f, 2f)
+        lineTo(2f, 7f)
+        lineToRelative(10f, 5f)
+        lineToRelative(10f, -5f)
+        close()
+      }
+      .strokePath {
+        moveTo(2f, 17f)
+        lineToRelative(10f, 5f)
+        lineToRelative(10f, -5f)
+      }
+      .strokePath {
+        moveTo(2f, 12f)
+        lineToRelative(10f, 5f)
+        lineToRelative(10f, -5f)
+      }.build()
+  }
+
+  val Maximize2: ImageVector by lazy {
+    builder("Maximize2")
+      .strokePath {
+        moveTo(15f, 3f)
+        horizontalLineToRelative(6f)
+        verticalLineToRelative(6f)
+      }
+      .strokePath {
+        moveTo(9f, 21f)
+        horizontalLineTo(3f)
+        verticalLineToRelative(-6f)
+      }
+      .strokePath {
+        moveTo(21f, 3f)
+        lineToRelative(-7f, 7f)
+      }
+      .strokePath {
+        moveTo(3f, 21f)
+        lineToRelative(7f, -7f)
+      }.build()
+  }
+
+  val Mic: ImageVector by lazy {
+    builder("Mic")
+      .strokePath {
+        moveTo(12f, 2f)
+        arcToRelative(3f, 3f, 0f, false, false, -3f, 3f)
+        verticalLineToRelative(7f)
+        arcToRelative(3f, 3f, 0f, false, false, 6f, 0f)
+        verticalLineTo(5f)
+        arcToRelative(3f, 3f, 0f, false, false, -3f, -3f)
+        close()
+      }
+      .strokePath {
+        moveTo(19f, 10f)
+        verticalLineToRelative(2f)
+        arcToRelative(7f, 7f, 0f, false, true, -14f, 0f)
+        verticalLineToRelative(-2f)
+      }
+      .strokePath {
+        moveTo(12f, 19f)
+        verticalLineToRelative(3f)
+      }.build()
+  }
+
+  val Play: ImageVector by lazy {
+    builder("Play")
+      .strokePath {
+        moveTo(6f, 3f)
+        lineToRelative(14f, 9f)
+        lineToRelative(-14f, 9f)
+        close()
+      }.build()
+  }
+
+  val Pause: ImageVector by lazy {
+    builder("Pause")
+      .strokePath {
+        moveTo(14f, 4f)
+        horizontalLineToRelative(4f)
+        verticalLineToRelative(16f)
+        horizontalLineToRelative(-4f)
+        close()
+      }
+      .strokePath {
+        moveTo(6f, 4f)
+        horizontalLineToRelative(4f)
+        verticalLineToRelative(16f)
+        horizontalLineToRelative(-4f)
+        close()
+      }.build()
+  }
+
+  val Volume2: ImageVector by lazy {
+    builder("Volume2")
+      .strokePath {
+        moveTo(11f, 5f)
+        lineTo(6f, 9f)
+        horizontalLineTo(2f)
+        verticalLineToRelative(6f)
+        horizontalLineToRelative(4f)
+        lineToRelative(5f, 4f)
+        close()
+      }
+      .strokePath {
+        moveTo(15.54f, 8.46f)
+        arcToRelative(5f, 5f, 0f, false, true, 0f, 7.07f)
+      }
+      .strokePath {
+        moveTo(19.07f, 4.93f)
+        arcToRelative(10f, 10f, 0f, false, true, 0f, 14.14f)
+      }.build()
+  }
 }

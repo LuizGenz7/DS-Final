@@ -6,6 +6,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +79,8 @@ import com.example.feature.home.PostDetailScreen
 import com.example.feature.home.PostDetailViewModel
 import com.example.feature.home.isPostOwner
 import com.example.feature.home.sharePostExternally
+import com.example.feature.ide.CloudProvidersViewModel
+import com.example.feature.ide.ui.CloudProvidersScreen
 import com.example.feature.messaging.ChatScreen
 import com.example.feature.messaging.ChatViewModel
 import com.example.feature.messaging.ConversationsScreen
@@ -107,6 +112,10 @@ import com.example.feature.settings.SettingsScreen
 import com.example.feature.settings.SettingsViewModel
 import com.example.feature.support.SupportScreen
 import com.example.feature.support.SupportViewModel
+import com.example.feature.ide.IdeProjectsViewModel
+import com.example.feature.ide.IdeWorkspaceViewModel
+import com.example.feature.ide.ui.IdeProjectsScreen
+import com.example.feature.ide.ui.IdeWorkspaceScreen
 import com.example.notifications.DeepLinkDestination
 import com.example.ui.theme.DevSphereTheme
 import kotlinx.coroutines.launch
@@ -198,6 +207,20 @@ fun DevSphereAppShell(
   }
 
   fun navigateDeepLink(dest: DeepLinkDestination) {
+    if (dest is DeepLinkDestination.GitHubOAuthCallback) {
+      scope.launch {
+        when (val res = container.settingsRepository.completeGitHubOAuth(dest)) {
+          is com.example.core.common.AppResult.Success -> {
+            val handle = res.data.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "GitHub"
+            snackbarHostState.showSnackbar("GitHub account connected as $handle.")
+          }
+          is com.example.core.common.AppResult.Error -> {
+            snackbarHostState.showSnackbar(res.message)
+          }
+        }
+      }
+      return
+    }
     val route: DevSphereRoute = when (dest) {
       is DeepLinkDestination.Post -> DevSphereRoute.PostDetailRoute(dest.postId)
       is DeepLinkDestination.Profile -> DevSphereRoute.UserProfileRoute(dest.username)
@@ -205,6 +228,7 @@ fun DevSphereAppShell(
       is DeepLinkDestination.Community -> DevSphereRoute.CommunityDetailRoute(dest.communityId)
       is DeepLinkDestination.Conversation -> DevSphereRoute.ChatRoute(dest.conversationId)
       is DeepLinkDestination.SupportReceipt -> DevSphereRoute.SupportRoute(dest.contributionId)
+      is DeepLinkDestination.GitHubOAuthCallback -> DevSphereRoute.SettingsRoute
       DeepLinkDestination.Notifications -> DevSphereRoute.NotificationsRoute
       DeepLinkDestination.FollowRequests -> DevSphereRoute.FollowRequestsRoute
     }
@@ -263,6 +287,9 @@ fun DevSphereAppShell(
   val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val bottomContentPadding = 92.dp + navInsetBottom
 
+  androidx.compose.runtime.CompositionLocalProvider(
+    com.example.core.designsystem.LocalAudioPlaybackController provides container.audioPlaybackController,
+  ) {
   Scaffold(
     containerColor = DevSphereTheme.colors.colorBackground,
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -281,7 +308,13 @@ fun DevSphereAppShell(
       NavHost(
         navController = navController,
         startDestination = startDestination,
-        modifier = Modifier.fillMaxSize(),
+        enterTransition = { fadeIn(animationSpec = tween(120)) },
+        exitTransition = { fadeOut(animationSpec = tween(100)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(120)) },
+        popExitTransition = { fadeOut(animationSpec = tween(100)) },
+        modifier = Modifier
+          .fillMaxSize()
+          .background(DevSphereTheme.colors.colorBackground),
       ) {
         composable<DevSphereRoute.AuthRoute> {
           val authVm: AuthViewModel = viewModel(
@@ -334,6 +367,7 @@ fun DevSphereAppShell(
               if (sessionMetadata == null) requireAuth() else navController.navigate(DevSphereRoute.AssistantRoute)
             },
             onOpenProjects = { navController.navigate(DevSphereRoute.ProjectsRoute) },
+            onOpenCodeIde = { navController.navigate(DevSphereRoute.IdeProjectsRoute) },
             onOpenCreatePost = {
               if (sessionMetadata == null) requireAuth() else navController.navigate(DevSphereRoute.CreatePostRoute())
             },
@@ -616,6 +650,12 @@ fun DevSphereAppShell(
             onBack = { navController.popBackStack() },
             onOpenApply = { id -> navController.navigate(DevSphereRoute.ProjectApplicationRoute(id)) },
             onOpenWorkspace = { id -> navController.navigate(DevSphereRoute.ProjectWorkspaceRoute(id)) },
+            onOpenCodeIde = { remoteProj ->
+              scope.launch {
+                val localWs = container.workspaceRepository.openOrCreateForRemoteProject(remoteProj)
+                navController.navigate(DevSphereRoute.IdeWorkspaceRoute(localWs.id))
+              }
+            },
             onOpenProfile = { username -> navController.navigate(DevSphereRoute.UserProfileRoute(username)) },
             onRequireAuth = ::requireAuth,
             onShowMessage = ::showMessage,
@@ -656,6 +696,67 @@ fun DevSphereAppShell(
             isOnline = isOnline,
             onBack = { navController.popBackStack() },
             onOpenProfile = { username -> navController.navigate(DevSphereRoute.UserProfileRoute(username)) },
+            onOpenCodeIde = { remoteProj ->
+              scope.launch {
+                val localWs = container.workspaceRepository.openOrCreateForRemoteProject(remoteProj)
+                navController.navigate(DevSphereRoute.IdeWorkspaceRoute(localWs.id))
+              }
+            },
+            onShowMessage = ::showMessage,
+          )
+        }
+
+        composable<DevSphereRoute.IdeProjectsRoute> {
+          val ideProjectsVm: IdeProjectsViewModel = viewModel(
+            factory = SimpleViewModelFactory { IdeProjectsViewModel(container.workspaceRepository) },
+          )
+          IdeProjectsScreen(
+            viewModel = ideProjectsVm,
+            onBack = { navController.popBackStack() },
+            onOpenProject = { id -> navController.navigate(DevSphereRoute.IdeWorkspaceRoute(id)) },
+            onOpenCloudProviders = { navController.navigate(DevSphereRoute.CloudProvidersRoute) },
+            onShowMessage = ::showMessage,
+          )
+        }
+
+        composable<DevSphereRoute.IdeWorkspaceRoute> { entry ->
+          val args = entry.toRoute<DevSphereRoute.IdeWorkspaceRoute>()
+          val isSystemDark = androidx.compose.foundation.isSystemInDarkTheme()
+          val appDark = when (settings.themeMode) {
+            com.example.core.common.ThemeMode.LIGHT -> false
+            com.example.core.common.ThemeMode.DARK -> true
+            com.example.core.common.ThemeMode.SYSTEM -> isSystemDark
+          }
+          val ideVm: IdeWorkspaceViewModel = viewModel(
+            key = "ide_ws_${args.projectId}",
+            factory = SimpleViewModelFactory {
+              IdeWorkspaceViewModel(
+                projectId = args.projectId,
+                workspaceRepository = container.workspaceRepository,
+                preferencesRepository = container.preferencesRepository,
+                assistantRepository = container.assistantRepository,
+                isAuthenticated = { container.authRepository.sessionMetadata.value != null },
+              )
+            },
+          )
+          IdeWorkspaceScreen(
+            viewModel = ideVm,
+            isAppDarkTheme = appDark,
+            onBack = { navController.popBackStack() },
+            onOpenCloudProviders = { navController.navigate(DevSphereRoute.CloudProvidersRoute) },
+            onShowMessage = ::showMessage,
+          )
+        }
+
+        composable<DevSphereRoute.CloudProvidersRoute> {
+          val providersVm: CloudProvidersViewModel = viewModel(
+            factory = SimpleViewModelFactory {
+              CloudProvidersViewModel(container.workspaceRepository, container.settingsRepository)
+            },
+          )
+          CloudProvidersScreen(
+            viewModel = providersVm,
+            onBack = { navController.popBackStack() },
             onShowMessage = ::showMessage,
           )
         }
@@ -774,6 +875,7 @@ fun DevSphereAppShell(
             onOpenSessions = { navController.navigate(DevSphereRoute.ActiveSessionsRoute) },
             onOpenSupport = { navController.navigate(DevSphereRoute.SupportRoute()) },
             onOpenAssistant = { navController.navigate(DevSphereRoute.AssistantRoute) },
+            onOpenCloudProviders = { navController.navigate(DevSphereRoute.CloudProvidersRoute) },
             onOpenLegal = { navController.navigate(DevSphereRoute.LegalDocumentsRoute) },
             onSignedOut = {
               navController.navigate(DevSphereRoute.AuthRoute) {
@@ -877,6 +979,7 @@ fun DevSphereAppShell(
       onCreatePost = { navController.navigate(DevSphereRoute.CreatePostRoute()) },
       onCreateProject = { navController.navigate(DevSphereRoute.CreateProjectRoute) },
       onCreateCommunity = { navController.navigate(DevSphereRoute.CreateCommunityRoute) },
+      onOpenCodeIde = { navController.navigate(DevSphereRoute.IdeProjectsRoute) },
     )
   }
 
@@ -886,6 +989,7 @@ fun DevSphereAppShell(
       imageUrl = activeViewerUrl,
       onDismiss = { viewerImages = null },
     )
+  }
   }
 }
 

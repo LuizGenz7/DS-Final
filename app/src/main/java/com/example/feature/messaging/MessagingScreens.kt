@@ -86,6 +86,7 @@ import com.example.core.database.ConversationEntity
 import com.example.core.database.JsonCodec
 import com.example.core.database.MessageEntity
 import com.example.core.database.MessageRequestEntity
+import com.example.core.designsystem.AudioWaveformPlayerCard
 import com.example.core.designsystem.DevSphereAvatar
 import com.example.core.designsystem.DevSphereCard
 import com.example.core.designsystem.DevSphereEmptyState
@@ -98,6 +99,7 @@ import com.example.core.designsystem.LucideIcons
 import com.example.core.designsystem.OfflineStatusBanner
 import com.example.core.designsystem.PrimaryActionButton
 import com.example.core.designsystem.ReactionBar
+import com.example.core.designsystem.formatAudioDurationMs
 import com.example.core.network.AttachmentKind
 import com.example.core.network.MediaAttachmentDto
 import com.example.core.security.AuthSessionMetadata
@@ -483,6 +485,13 @@ fun ChatScreen(
       viewModel.addAttachment(context, uri, AttachmentKind.DOCUMENT, onShowMessage)
     }
   }
+  val audioPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      viewModel.addAttachment(context, uri, AttachmentKind.AUDIO, onShowMessage)
+    }
+  }
 
   val lastMessageKey = messages.lastOrNull()?.localId
   LaunchedEffect(messages.size, lastMessageKey, pendingRequest != null) {
@@ -822,7 +831,11 @@ fun ChatScreen(
                         )
                       } else {
                         Icon(
-                          imageVector = if (att.kind == AttachmentKind.VIDEO) LucideIcons.Film else LucideIcons.FileText,
+                          imageVector = when (att.kind) {
+                            AttachmentKind.AUDIO -> LucideIcons.Volume2
+                            AttachmentKind.VIDEO -> LucideIcons.Film
+                            else -> LucideIcons.FileText
+                          },
                           contentDescription = att.fileName,
                           tint = colors.colorAccent,
                           modifier = Modifier.size(18.dp),
@@ -838,9 +851,18 @@ fun ChatScreen(
                           overflow = TextOverflow.Ellipsis,
                           modifier = Modifier.widthIn(max = 120.dp),
                         )
-                        if (att.sizeBytes > 0) {
+                        val metaSub = buildString {
+                          if (att.kind == AttachmentKind.AUDIO && (att.durationMs ?: 0L) > 0L) {
+                            append(formatAudioDurationMs(att.durationMs!!))
+                            if (att.sizeBytes > 0) append(" • ")
+                          }
+                          if (att.sizeBytes > 0) {
+                            append(formatFileSize(att.sizeBytes))
+                          }
+                        }
+                        if (metaSub.isNotBlank()) {
                           Text(
-                            text = formatFileSize(att.sizeBytes),
+                            text = metaSub,
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.colorTextTertiary,
                           )
@@ -873,7 +895,7 @@ fun ChatScreen(
             ) {
               Icon(
                 imageVector = LucideIcons.Paperclip,
-                contentDescription = "Attach image, video or document",
+                contentDescription = "Attach image, video, audio or document",
                 tint = colors.colorTextSecondary,
                 modifier = Modifier.size(19.dp),
               )
@@ -902,6 +924,15 @@ fun ChatScreen(
                 modifier = Modifier.testTag("chat_attach_video"),
               )
               DropdownMenuItem(
+                leadingIcon = { Icon(LucideIcons.Volume2, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                text = { Text("Audio file (max 15 MB)") },
+                onClick = {
+                  attachMenuExpanded = false
+                  audioPicker.launch(arrayOf("audio/*"))
+                },
+                modifier = Modifier.testTag("chat_attach_audio"),
+              )
+              DropdownMenuItem(
                 leadingIcon = { Icon(LucideIcons.FileText, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 text = { Text("Document / File (max 15 MB)") },
                 onClick = {
@@ -914,6 +945,10 @@ fun ChatScreen(
           }
           Spacer(modifier = Modifier.width(4.dp))
         },
+        onAudioAttached = { uri, durationMs, waveform, fileName ->
+          viewModel.addAudioAttachment(context, uri, durationMs, waveform, fileName, onShowMessage)
+        },
+        onAudioPermissionDenied = onShowMessage,
       )
     }
   }
@@ -1130,14 +1165,16 @@ private fun formatFileSize(bytes: Long): String = when {
 
 private fun resolveAttachmentKindLabel(att: MediaAttachmentDto): String {
   att.mediaType?.lowercase()?.let {
-    if (it == "video" || it == "document" || it == "image") return it
+    if (it == "audio" || it == "video" || it == "document" || it == "image") return it
   }
   val mime = att.mimeType?.lowercase().orEmpty()
+  if (mime.startsWith("audio/")) return "audio"
   if (mime.startsWith("video/")) return "video"
   if (mime.startsWith("image/")) return "image"
   if (mime.isNotBlank()) return "document"
   val probe = "${att.fileName.orEmpty()} ${att.url}".lowercase().substringBefore('?')
   return when {
+    listOf(".m4a", ".mp3", ".wav", ".ogg", ".aac", ".opus", ".flac").any { probe.endsWith(it) || probe.contains("$it?") } -> "audio"
     listOf(".mp4", ".mov", ".webm", ".mkv", "/video/upload/").any { probe.contains(it) } -> "video"
     listOf(".pdf", ".txt", ".md", ".json", ".csv", ".zip", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".apk", "/raw/upload/")
       .any { probe.contains(it) } -> "document"
@@ -1350,6 +1387,13 @@ private fun MessageBubble(
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.colorSurface)
                         .clickable { onOpenImageViewer(imageUrls, imgIdx) },
+                    )
+                  }
+                  "audio" -> {
+                    AudioWaveformPlayerCard(
+                      trackId = "msg_${message.localId}_${attachment.id.ifBlank { index }}",
+                      attachment = attachment,
+                      onRetryUpload = if (isMine && message.deliveryStatus == "failed") onRetryFailed else null,
                     )
                   }
                   "video" -> {

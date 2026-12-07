@@ -216,18 +216,38 @@ class AuthRepository(
         is TokenFetchResult.Token -> Unit
       }
 
-      val result = safeApiCall {
-        api.login(
-          LoginRequestDto(
-            firebaseUid = signedInUser.uid,
-            email = signedInUser.email ?: cleanEmail,
-            device = LoginDeviceDto(
-              deviceId = deviceId,
-              platform = "android",
-              appVersion = appVersion,
-            ),
-          ),
-        )
+      val loginRequest = LoginRequestDto(
+        firebaseUid = signedInUser.uid,
+        email = signedInUser.email ?: cleanEmail,
+        device = LoginDeviceDto(
+          deviceId = deviceId,
+          platform = "android",
+          appVersion = appVersion,
+        ),
+      )
+
+      var result = safeApiCall { api.login(loginRequest) }
+      if (result is AppResult.Error && isTransientBackendLoginFailure(result)) {
+        kotlinx.coroutines.delay(500L)
+        result = safeApiCall { api.login(loginRequest) }
+      }
+      if (result is AppResult.Error && isTransientBackendLoginFailure(result)) {
+        when (val meFallback = safeApiCall { api.getAuthMe() }) {
+          is AppResult.Success -> {
+            result = AppResult.Success(LoginResponseDto(user = meFallback.data.user), requestId = meFallback.requestId)
+          }
+          is AppResult.Error -> {
+            if (
+              meFallback.code == "EMAIL_NOT_VERIFIED" ||
+              meFallback.code == "ACCOUNT_SUSPENDED" ||
+              meFallback.httpStatus == 404 ||
+              meFallback.code in BACKEND_ACCOUNT_MISSING_CODES ||
+              meFallback.code in PERMANENT_INVALID_SESSION_CODES
+            ) {
+              result = meFallback
+            }
+          }
+        }
       }
 
       when (result) {
@@ -527,6 +547,20 @@ class AuthRepository(
       outboxManager.cancelAllForLogout()
       database.clearAccountScopedData(previousAccountId)
     }
+  }
+
+  private fun isTransientBackendLoginFailure(error: AppResult.Error): Boolean {
+    if (error.code == "EMAIL_NOT_VERIFIED" ||
+      error.code == "ACCOUNT_SUSPENDED" ||
+      error.httpStatus == 404 ||
+      error.code in BACKEND_ACCOUNT_MISSING_CODES ||
+      error.code in PERMANENT_INVALID_SESSION_CODES
+    ) {
+      return false
+    }
+    return error.retryable ||
+      (error.httpStatus != null && error.httpStatus >= 500) ||
+      error.message.contains("please retry", ignoreCase = true)
   }
 
   companion object {

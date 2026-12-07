@@ -23,6 +23,8 @@ data class OutboxPostPayload(
   val localKey: String,
   val text: String,
   val imageAssetIds: List<String> = emptyList(),
+  val attachmentAssetIds: List<String> = emptyList(),
+  val attachments: List<com.example.core.network.MediaAttachmentDto> = emptyList(),
   val visibility: String = "public",
   val mentions: List<String> = emptyList(),
   val communityId: String? = null,
@@ -36,6 +38,8 @@ data class OutboxCommentPayload(
   val parentCommentId: String? = null,
   val text: String,
   val mentions: List<String> = emptyList(),
+  val attachmentAssetIds: List<String> = emptyList(),
+  val attachments: List<com.example.core.network.MediaAttachmentDto> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)

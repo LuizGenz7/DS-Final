@@ -11,6 +11,7 @@ import com.example.core.database.ConversationEntity
 import com.example.core.database.JsonCodec
 import com.example.core.database.MessageEntity
 import com.example.core.database.MessageRequestEntity
+import com.example.core.media.AudioWaveformExtractor
 import com.example.core.network.AttachmentKind
 import com.example.core.network.CloudinaryUploader
 import kotlinx.coroutines.CancellationException
@@ -289,6 +290,7 @@ class ChatViewModel(
 
     val maxBytes = when (kind) {
       AttachmentKind.IMAGE -> CloudinaryUploader.MAX_MESSAGE_IMAGE_BYTES
+      AttachmentKind.AUDIO -> CloudinaryUploader.MAX_AUDIO_BYTES
       AttachmentKind.VIDEO, AttachmentKind.DOCUMENT -> CloudinaryUploader.MAX_MEDIA_OR_DOC_BYTES
     }
     if (sizeBytes > maxBytes) {
@@ -298,6 +300,18 @@ class ChatViewModel(
     }
     if (_uiState.value.pendingAttachments.size >= 4) {
       onNotice("You can attach up to 4 files per message.")
+      return
+    }
+
+    if (kind == AttachmentKind.AUDIO) {
+      addAudioAttachment(
+        context = context,
+        uri = uri,
+        durationMs = 0L,
+        waveform = emptyList(),
+        fileName = fileName,
+        onNotice = onNotice,
+      )
       return
     }
 
@@ -311,6 +325,62 @@ class ChatViewModel(
           sizeBytes = sizeBytes,
         ),
       )
+    }
+  }
+
+  fun addAudioAttachment(
+    context: Context,
+    uri: Uri,
+    durationMs: Long,
+    waveform: List<Float>,
+    fileName: String,
+    onNotice: (String) -> Unit,
+  ) {
+    if (_uiState.value.pendingAttachments.size >= 4) {
+      onNotice("You can attach up to 4 files per message.")
+      return
+    }
+    val resolver = context.contentResolver
+    val mimeType = resolver.getType(uri) ?: "audio/mp4"
+    var resolvedName = fileName
+    var sizeBytes = 0L
+    runCatching {
+      resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (nameIdx >= 0) cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { resolvedName = it }
+          val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+          if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+        }
+      }
+    }
+    if (sizeBytes == 0L && uri.scheme == "file") {
+      sizeBytes = uri.path?.let { java.io.File(it).length() } ?: 0L
+    }
+    if (sizeBytes > CloudinaryUploader.MAX_AUDIO_BYTES) {
+      onNotice("$resolvedName exceeds the 15 MB audio limit.")
+      return
+    }
+
+    viewModelScope.launch {
+      val extracted = if (durationMs <= 0L || waveform.isEmpty()) {
+        AudioWaveformExtractor.extract(context, uri)
+      } else null
+      val finalDuration = if (durationMs > 0L) durationMs else extracted?.durationMs ?: 0L
+      val finalWaveform = if (waveform.isNotEmpty()) waveform else extracted?.waveform.orEmpty()
+      _uiState.update {
+        it.copy(
+          pendingAttachments = it.pendingAttachments + PendingChatAttachment(
+            uri = uri,
+            kind = AttachmentKind.AUDIO,
+            fileName = resolvedName,
+            mimeType = mimeType,
+            sizeBytes = sizeBytes,
+            durationMs = finalDuration,
+            waveform = finalWaveform,
+          ),
+        )
+      }
     }
   }
 

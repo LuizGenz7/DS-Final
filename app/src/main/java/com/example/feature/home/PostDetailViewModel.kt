@@ -1,10 +1,13 @@
 package com.example.feature.home
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.common.AppResult
 import com.example.core.database.CommentEntity
 import com.example.core.database.PostEntity
+import com.example.core.media.AudioWaveformExtractor
 import com.example.feature.auth.AuthRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +22,7 @@ data class PostDetailUiState(
   val loading: Boolean = false,
   val sendingComment: Boolean = false,
   val commentText: String = "",
+  val pendingAudio: PendingAudioAttachment? = null,
   val replyToCommentId: String? = null,
   val replyToAuthor: String? = null,
   val errorMessage: String? = null,
@@ -63,6 +67,27 @@ class PostDetailViewModel(
 
   fun updateCommentText(text: String) = _uiState.update { it.copy(commentText = text) }
 
+  fun attachAudio(
+    context: Context,
+    uri: Uri,
+    durationMs: Long,
+    waveform: List<Float>,
+    fileName: String,
+  ) {
+    if (durationMs > 0L && waveform.isNotEmpty()) {
+      _uiState.update { it.copy(pendingAudio = PendingAudioAttachment(uri, durationMs, waveform, fileName)) }
+    } else {
+      viewModelScope.launch {
+        val extracted = AudioWaveformExtractor.extract(context, uri)
+        _uiState.update {
+          it.copy(pendingAudio = PendingAudioAttachment(uri, extracted.durationMs, extracted.waveform, fileName))
+        }
+      }
+    }
+  }
+
+  fun clearPendingAudio() = _uiState.update { it.copy(pendingAudio = null) }
+
   fun startReply(commentId: String, authorUsername: String) {
     _uiState.update { it.copy(replyToCommentId = commentId, replyToAuthor = authorUsername) }
   }
@@ -77,18 +102,20 @@ class PostDetailViewModel(
       return
     }
     val text = _uiState.value.commentText.trim()
-    if (text.isBlank()) return
+    val audio = _uiState.value.pendingAudio
+    if (text.isBlank() && audio == null) return
     val parentId = _uiState.value.replyToCommentId
 
     viewModelScope.launch {
       _uiState.update { it.copy(sendingComment = true, errorMessage = null) }
       try {
-        when (val res = socialRepository.addComment(postId, text, parentId)) {
+        when (val res = socialRepository.addComment(postId, text, parentId, audio)) {
           is AppResult.Success -> {
             _uiState.update {
               it.copy(
                 sendingComment = false,
                 commentText = "",
+                pendingAudio = null,
                 replyToCommentId = null,
                 replyToAuthor = null,
               )

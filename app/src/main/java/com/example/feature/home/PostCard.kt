@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.common.TimeUtils
 import com.example.core.database.JsonCodec
 import com.example.core.database.PostEntity
+import com.example.core.designsystem.AudioWaveformPlayerCard
 import com.example.core.designsystem.DevSphereAvatar
 import com.example.core.designsystem.DevSphereCard
 import com.example.core.designsystem.LucideIcons
@@ -76,7 +77,16 @@ fun PostCard(
   val colors = DevSphereTheme.colors
   var menuExpanded by remember { mutableStateOf(false) }
   var showReactionPicker by remember { mutableStateOf(false) }
-  val images = remember(post.imagesJson) { JsonCodec.decodeMedia(post.imagesJson) }
+  val allMedia = remember(post.imagesJson) { JsonCodec.decodeMedia(post.imagesJson) }
+  val audioMedia = remember(allMedia) {
+    allMedia.filter {
+      it.mediaType.equals("audio", true) || it.mimeType?.startsWith("audio/", true) == true
+    }
+  }
+  val images = remember(allMedia, audioMedia) {
+    val audioKeys = audioMedia.map { it.url.ifBlank { it.id } }.toSet()
+    allMedia.filterNot { it.url.ifBlank { it.id } in audioKeys }
+  }
   val reactions = remember(post.reactionsJson) { JsonCodec.decodeReactions(post.reactionsJson) }
   val likeScale by animateFloatAsState(targetValue = if (post.liked) 1.12f else 1f, label = "like_scale")
   val isOwner = isPostOwner(post = post, currentUserId = currentUserId, currentUsername = currentUsername)
@@ -286,6 +296,17 @@ fun PostCard(
             onImageClick(images.map { it.url }, idx)
           },
         )
+      }
+      if (audioMedia.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          audioMedia.forEachIndexed { idx, att ->
+            AudioWaveformPlayerCard(
+              trackId = "post_${post.id}_${att.id.ifBlank { idx }}",
+              attachment = att,
+            )
+          }
+        }
       }
 
       Spacer(modifier = Modifier.height(10.dp))

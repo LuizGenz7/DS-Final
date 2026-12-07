@@ -12,15 +12,18 @@ import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.BufferedSink
 
 enum class AttachmentKind {
   IMAGE,
   VIDEO,
+  AUDIO,
   DOCUMENT,
 }
 
@@ -48,7 +51,8 @@ class CloudinaryUploader(
   companion object {
     const val MAX_IMAGE_BYTES = 10_485_760L // 10 MB general images
     const val MAX_MESSAGE_IMAGE_BYTES = 8_388_608L // 8 MB messaging images
-    const val MAX_MEDIA_OR_DOC_BYTES = 15_728_640L // 15 MB video & documents
+    const val MAX_MEDIA_OR_DOC_BYTES = 15_728_640L // 15 MB video, audio & documents
+    const val MAX_AUDIO_BYTES = 15_728_640L // 15 MB audio & voice notes
   }
 
   private val cloudinaryAdapter = moshi.adapter(CloudinaryUploadResultDto::class.java)
@@ -68,12 +72,15 @@ class CloudinaryUploader(
     purpose: String,
     kind: AttachmentKind,
     maxBytesOverride: Long? = null,
+    onProgress: ((Float) -> Unit)? = null,
   ): AppResult<UploadedAsset> = withContext(Dispatchers.IO) {
     try {
+      onProgress?.invoke(0.05f)
       val resolver = context.contentResolver
       val displayName = queryDisplayName(uri)
       val rawMime = runCatching { resolver.getType(uri) }.getOrNull()
         ?.lowercase(Locale.ROOT)?.substringBefore(';')
+        ?.takeIf { it != "application/octet-stream" }
         ?: inferMimeFromName(displayName)
 
       val maxBytes = maxBytesOverride ?: when (kind) {
@@ -82,6 +89,7 @@ class CloudinaryUploader(
         } else {
           MAX_IMAGE_BYTES
         }
+        AttachmentKind.AUDIO -> MAX_AUDIO_BYTES
         AttachmentKind.VIDEO, AttachmentKind.DOCUMENT -> MAX_MEDIA_OR_DOC_BYTES
       }
       val maxMbLabel = (maxBytes / (1024L * 1024L)).coerceAtLeast(1L)
@@ -102,6 +110,17 @@ class CloudinaryUploader(
           else -> return@withContext AppResult.Error(
             code = "UNSUPPORTED_VIDEO_FORMAT",
             message = "Please select a supported video file (MP4, MOV, WEBM, MKV).",
+          )
+        }
+        AttachmentKind.AUDIO -> when {
+          rawMime?.startsWith("audio/") == true -> rawMime
+          rawMime in setOf("video/mp4", "application/ogg") -> when {
+            displayName?.endsWith(".ogg", true) == true -> "audio/ogg"
+            else -> "audio/mp4"
+          }
+          else -> return@withContext AppResult.Error(
+            code = "UNSUPPORTED_AUDIO_FORMAT",
+            message = "Please select a supported audio file (M4A, AAC, MP3, WAV, or OGG).",
           )
         }
         AttachmentKind.DOCUMENT -> rawMime?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
@@ -141,9 +160,10 @@ class CloudinaryUploader(
         )
       }
 
+      onProgress?.invoke(0.15f)
       val resourceType = when (kind) {
         AttachmentKind.IMAGE -> "image"
-        AttachmentKind.VIDEO -> "video"
+        AttachmentKind.VIDEO, AttachmentKind.AUDIO -> "video"
         AttachmentKind.DOCUMENT -> "raw"
       }
       val checksum = sha256Hex(bytes)
@@ -185,14 +205,24 @@ class CloudinaryUploader(
           "image/gif" -> "gif"
           "image/jpeg" -> "jpg"
           "video/mp4" -> "mp4"
+          "audio/mp4", "audio/m4a" -> "m4a"
+          "audio/aac" -> "aac"
+          "audio/mpeg" -> "mp3"
+          "audio/wav", "audio/x-wav" -> "wav"
+          "audio/ogg" -> "ogg"
           "application/pdf" -> "pdf"
           else -> "bin"
         }
       val uploadFilename = displayName?.takeIf { it.isNotBlank() } ?: "upload.$fallbackExt"
+      val partBody = ProgressByteRequestBody(
+        bytes = bytes,
+        contentType = normalizedMime.toMediaTypeOrNull(),
+        onProgress = { fraction -> onProgress?.invoke(0.20f + fraction * 0.70f) },
+      )
       multipartBuilder.addFormDataPart(
         name = "file",
         filename = uploadFilename,
-        body = bytes.toRequestBody(normalizedMime.toMediaTypeOrNull()),
+        body = partBody,
       )
 
       val uploadRequest = Request.Builder()
@@ -221,6 +251,7 @@ class CloudinaryUploader(
         )
       }
 
+      onProgress?.invoke(0.92f)
       val parsedProvider = runCatching { cloudinaryAdapter.fromJson(providerResponse.second) }.getOrNull()
       val providerAssetId = parsedProvider?.publicId?.takeIf { it.isNotBlank() } ?: signData.assetId
       val secureUrl = parsedProvider?.secureUrl?.takeIf { it.isNotBlank() }
@@ -246,20 +277,24 @@ class CloudinaryUploader(
       val mediaTypeLabel = when (kind) {
         AttachmentKind.IMAGE -> "image"
         AttachmentKind.VIDEO -> "video"
+        AttachmentKind.AUDIO -> "audio"
         AttachmentKind.DOCUMENT -> "document"
       }
       when (completeResult) {
         is AppResult.Error -> completeResult
-        is AppResult.Success -> AppResult.Success(
-          UploadedAsset(
-            assetId = completeResult.data.assetId.ifBlank { signData.assetId },
-            url = completeResult.data.url.ifBlank { secureUrl },
-            fileName = uploadFilename,
-            mimeType = normalizedMime,
-            sizeBytes = bytes.size.toLong(),
-            mediaType = mediaTypeLabel,
-          ),
-        )
+        is AppResult.Success -> {
+          onProgress?.invoke(1.0f)
+          AppResult.Success(
+            UploadedAsset(
+              assetId = completeResult.data.assetId.ifBlank { signData.assetId },
+              url = completeResult.data.url.ifBlank { secureUrl },
+              fileName = uploadFilename,
+              mimeType = normalizedMime,
+              sizeBytes = bytes.size.toLong(),
+              mediaType = mediaTypeLabel,
+            ),
+          )
+        }
       }
     } catch (ce: kotlinx.coroutines.CancellationException) {
       throw ce
@@ -311,6 +346,11 @@ class CloudinaryUploader(
       "mov" -> "video/quicktime"
       "webm" -> "video/webm"
       "mkv" -> "video/x-matroska"
+      "m4a" -> "audio/mp4"
+      "aac" -> "audio/aac"
+      "mp3" -> "audio/mpeg"
+      "wav" -> "audio/wav"
+      "ogg", "opus" -> "audio/ogg"
       else -> null
     }
   }
@@ -318,5 +358,25 @@ class CloudinaryUploader(
   private fun sha256Hex(bytes: ByteArray): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
     return digest.joinToString("") { "%02x".format(it) }
+  }
+}
+
+private class ProgressByteRequestBody(
+  private val bytes: ByteArray,
+  private val contentType: MediaType?,
+  private val onProgress: (Float) -> Unit,
+) : RequestBody() {
+  override fun contentType(): MediaType? = contentType
+  override fun contentLength(): Long = bytes.size.toLong()
+  override fun writeTo(sink: BufferedSink) {
+    val chunkSize = 16 * 1024
+    var offset = 0
+    val total = bytes.size.coerceAtLeast(1)
+    while (offset < bytes.size) {
+      val toWrite = minOf(chunkSize, bytes.size - offset)
+      sink.write(bytes, offset, toWrite)
+      offset += toWrite
+      onProgress((offset.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+    }
   }
 }

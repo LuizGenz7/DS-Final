@@ -33,4 +33,8 @@
     <!-- Support -->
     <string name="support_title">Support DevSphere</string>
     <string name="support_voluntary_note">Contributions are strictly voluntary and help fund hosting, database, AI, and push infrastructure. They never buy ranking, influence, or project privileges.</string>
+
+    <!-- Code Workspace IDE -->
+    <string name="code_workspaces_title">Code Workspaces</string>
+    <string name="code_ide_label">Code IDE</string>
 </resources>

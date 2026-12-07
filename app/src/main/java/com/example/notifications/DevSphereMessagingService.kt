@@ -112,14 +112,46 @@ class DevSphereMessagingService : FirebaseMessagingService() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val notification = NotificationCompat.Builder(this, channelId)
+    val notificationBuilder = NotificationCompat.Builder(this, channelId)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(title)
       .setContentText(body)
-      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setPriority(NotificationCompat.PRIORITY_MAX)
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setDefaults(NotificationCompat.DEFAULT_ALL)
       .setAutoCancel(true)
       .setContentIntent(pendingIntent)
-      .build()
+
+    if (isMessagingPush && resolvedConvId.isNotBlank()) {
+      val replyIntent = Intent(this, DirectReplyReceiver::class.java).apply {
+        putExtra(DirectReplyReceiver.EXTRA_CONVERSATION_ID, resolvedConvId)
+        putExtra(DirectReplyReceiver.EXTRA_NOTIFICATION_ID, notificationId.hashCode())
+      }
+      val replyPendingIntent = PendingIntent.getBroadcast(
+        this,
+        notificationId.hashCode() + 1,
+        replyIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+      )
+
+      val remoteInput = androidx.core.app.RemoteInput.Builder(DirectReplyReceiver.KEY_TEXT_REPLY)
+        .setLabel("Reply...")
+        .build()
+
+      val replyAction = NotificationCompat.Action.Builder(
+        R.drawable.ic_notification,
+        "Reply",
+        replyPendingIntent,
+      )
+        .addRemoteInput(remoteInput)
+        .setAllowGeneratedReplies(true)
+        .build()
+
+      notificationBuilder.addAction(replyAction)
+    }
+
+    val notification = notificationBuilder.build()
 
     NotificationManagerCompat.from(this).notify(notificationId.hashCode(), notification)
   }

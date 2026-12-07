@@ -77,6 +77,7 @@ fun HomeScreen(
   onOpenNotifications: () -> Unit,
   onOpenAssistant: () -> Unit,
   onOpenProjects: () -> Unit,
+  onOpenCodeIde: () -> Unit = {},
   onOpenCreatePost: () -> Unit,
   onOpenPostDetail: (String) -> Unit,
   onOpenProfile: (String) -> Unit,
@@ -136,6 +137,18 @@ fun HomeScreen(
           )
         },
         actions = {
+          IconButton(
+            onClick = onOpenCodeIde,
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("home_code_ide_button"),
+          ) {
+            Icon(
+              imageVector = LucideIcons.Terminal,
+              contentDescription = "Code IDE",
+              tint = colors.colorTextPrimary,
+            )
+          }
           IconButton(
             onClick = onOpenProjects,
             modifier = Modifier
@@ -301,6 +314,12 @@ fun HomeScreen(
                 selected = false,
                 onClick = onOpenProjects,
                 modifier = Modifier.testTag("feed_projects_chip"),
+              )
+              DevSphereChip(
+                label = "Code IDE",
+                selected = false,
+                onClick = onOpenCodeIde,
+                modifier = Modifier.testTag("feed_code_ide_chip"),
               )
             }
           }

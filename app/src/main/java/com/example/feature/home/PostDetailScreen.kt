@@ -1,5 +1,7 @@
 package com.example.feature.home
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.TimeUtils
 import com.example.core.database.CommentEntity
 import com.example.core.database.JsonCodec
+import com.example.core.designsystem.AudioWaveformPlayerCard
 import com.example.core.designsystem.DevSphereAvatar
 import com.example.core.designsystem.DevSphereCard
 import com.example.core.designsystem.DevSphereInlineError
@@ -47,6 +50,7 @@ import com.example.core.designsystem.LiquidGlassMessageInput
 import com.example.core.designsystem.LucideIcons
 import com.example.core.designsystem.OfflineStatusBanner
 import com.example.core.designsystem.ReactionBar
+import com.example.core.network.MediaAttachmentDto
 import com.example.core.security.AuthSessionMetadata
 import com.example.ui.theme.DevSphereTheme
 
@@ -162,44 +166,90 @@ fun PostDetailScreen(
         }
       }
 
+      val audioCommentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+      ) { uri ->
+        if (uri != null) {
+          viewModel.attachAudio(context, uri, 0L, emptyList(), uri.lastPathSegment?.substringAfterLast('/') ?: "audio_comment.m4a")
+        }
+      }
+
       LiquidGlassMessageInput(
         value = state.commentText,
         onValueChange = viewModel::updateCommentText,
         placeholder = "Add a technical comment or reply...",
         onSend = { viewModel.sendComment(onRequireAuth, onShowMessage) },
         sending = state.sendingComment,
+        canSendOverride = state.pendingAudio != null,
         inputTestTag = "comment_input",
         sendButtonTestTag = "comment_send_button",
         modifier = Modifier.align(Alignment.BottomCenter),
-        headerContent = if (!state.replyToAuthor.isNullOrBlank()) {
+        leadingContent = {
+          IconButton(
+            onClick = { audioCommentPicker.launch(arrayOf("audio/*")) },
+            modifier = Modifier.size(34.dp).testTag("comment_attach_audio_btn"),
+          ) {
+            Icon(
+              imageVector = LucideIcons.Volume2,
+              contentDescription = "Attach audio comment",
+              tint = colors.colorTextSecondary,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+          Spacer(modifier = Modifier.width(4.dp))
+        },
+        onAudioAttached = { uri, dur, wave, name ->
+          viewModel.attachAudio(context, uri, dur, wave, name)
+        },
+        onAudioPermissionDenied = onShowMessage,
+        headerContent = if (!state.replyToAuthor.isNullOrBlank() || state.pendingAudio != null) {
           {
-            LiquidGlassCapsule(
-              cornerRadius = 18.dp,
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 14.dp, vertical = 6.dp),
-              ) {
-                Text(
-                  text = "Replying to @${state.replyToAuthor}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = colors.colorAccent,
-                  modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                  onClick = viewModel::cancelReply,
-                  modifier = Modifier.size(28.dp),
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              state.replyToAuthor?.takeIf { it.isNotBlank() }?.let { author ->
+                LiquidGlassCapsule(
+                  cornerRadius = 18.dp,
+                  modifier = Modifier.fillMaxWidth(),
                 ) {
-                  Icon(
-                    imageVector = LucideIcons.X,
-                    contentDescription = "Cancel reply",
-                    tint = colors.colorTextSecondary,
-                    modifier = Modifier.size(16.dp),
-                  )
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 14.dp, vertical = 6.dp),
+                  ) {
+                    Text(
+                      text = "Replying to @$author",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = colors.colorAccent,
+                      modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                      onClick = viewModel::cancelReply,
+                      modifier = Modifier.size(28.dp),
+                    ) {
+                      Icon(
+                        imageVector = LucideIcons.X,
+                        contentDescription = "Cancel reply",
+                        tint = colors.colorTextSecondary,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    }
+                  }
                 }
+              }
+              state.pendingAudio?.let { pending ->
+                AudioWaveformPlayerCard(
+                  trackId = "comment_draft_audio",
+                  attachment = MediaAttachmentDto(
+                    id = "comment_draft_audio",
+                    url = pending.uri.toString(),
+                    fileName = pending.fileName,
+                    mimeType = "audio/mp4",
+                    mediaType = "audio",
+                    durationMs = pending.durationMs,
+                    waveform = pending.waveform,
+                  ),
+                  onRemove = viewModel::clearPendingAudio,
+                )
               }
             }
           }
@@ -230,6 +280,7 @@ private fun CommentRow(
 ) {
   val colors = DevSphereTheme.colors
   val replies = remember(comment.repliesJson) { JsonCodec.decodeComments(comment.repliesJson) }
+  val attachments = remember(comment.attachmentsJson) { JsonCodec.decodeMedia(comment.attachmentsJson) }
   val reactions = remember(comment.reactionsJson) { JsonCodec.decodeReactions(comment.reactionsJson) }
   var showReactionPicker by remember { mutableStateOf(false) }
 
@@ -302,11 +353,27 @@ private fun CommentRow(
         }
       }
       Spacer(modifier = Modifier.height(6.dp))
-      Text(
-        text = TimeUtils.formatMentions(comment.text),
-        style = MaterialTheme.typography.bodyMedium,
-        color = colors.colorTextPrimary,
-      )
+      if (comment.text.isNotBlank()) {
+        Text(
+          text = TimeUtils.formatMentions(comment.text),
+          style = MaterialTheme.typography.bodyMedium,
+          color = colors.colorTextPrimary,
+        )
+      }
+      val audioAttachments = attachments.filter {
+        it.mediaType.equals("audio", true) || it.mimeType?.startsWith("audio/", true) == true
+      }
+      if (audioAttachments.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          audioAttachments.forEachIndexed { idx, att ->
+            AudioWaveformPlayerCard(
+              trackId = "comment_${comment.id}_${att.id.ifBlank { idx }}",
+              attachment = att,
+            )
+          }
+        }
+      }
       Spacer(modifier = Modifier.height(8.dp))
       ReactionBar(
         reactions = reactions,

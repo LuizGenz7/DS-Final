@@ -108,6 +108,8 @@ class AppContainer(context: Context) {
     moshi = moshi,
   )
 
+  val audioPlaybackController = com.example.core.media.AudioPlaybackController(appContext)
+
   val authRepository = AuthRepository(
     api = apiService,
     firebaseAuth = firebaseAuthGateway,
@@ -192,15 +194,28 @@ class AppContainer(context: Context) {
     tokenStorage = sessionStorage,
   )
 
+  val credentialsVault = com.example.core.security.CloudCredentialsVault(appContext)
+
   val settingsRepository = SettingsRepository(
     api = apiService,
     database = database,
     tokenStorage = sessionStorage,
+    credentialsVault = credentialsVault,
   )
 
   val appUpdateManager = com.example.core.updates.AppUpdateManager(
     context = appContext,
     api = apiService,
     httpClient = plainHttpClient,
+  )
+
+  val workspaceRepository = com.example.feature.ide.WorkspaceRepository(
+    context = appContext,
+    dao = database.workspaceDao(),
+    tokenStorage = sessionStorage,
+    plainHttpClient = plainHttpClient,
+    authedHttpClient = authedHttpClient,
+    preferencesRepository = preferencesRepository,
+    apiService = apiService,
   )
 }

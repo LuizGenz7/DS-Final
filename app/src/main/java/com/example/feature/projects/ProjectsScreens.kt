@@ -377,6 +377,7 @@ fun ProjectDetailScreen(
   onBack: () -> Unit,
   onOpenApply: (String) -> Unit,
   onOpenWorkspace: (String) -> Unit,
+  onOpenCodeIde: (ProjectEntity) -> Unit = {},
   onOpenProfile: (String) -> Unit,
   onRequireAuth: () -> Unit,
   onShowMessage: (String) -> Unit,
@@ -568,6 +569,17 @@ fun ProjectDetailScreen(
                           .weight(1f)
                           .testTag("project_open_workspace_btn"),
                       )
+                      OutlinedButton(
+                        onClick = { onOpenCodeIde(p) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                          .minimumInteractiveComponentSize()
+                          .testTag("project_open_code_ide_btn"),
+                      ) {
+                        Icon(LucideIcons.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Code IDE")
+                      }
                     }
                     ProjectMembershipStatus.INVITED -> {
                       PrimaryActionButton(

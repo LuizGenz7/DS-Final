@@ -6,6 +6,7 @@ import com.example.core.common.AppResult
 import com.example.core.common.ThemeMode
 import com.example.core.datastore.PreferencesRepository
 import com.example.core.datastore.UserSettings
+import com.example.core.network.GitHubIntegrationStatusDto
 import com.example.core.network.LegalDocumentDto
 import com.example.core.network.SessionInfoDto
 import com.example.core.sync.OutboxManager
@@ -25,6 +26,7 @@ data class SettingsUiState(
   val loadingLegal: Boolean = false,
   val legalDocuments: List<LegalDocumentDto> = emptyList(),
   val loggingOut: Boolean = false,
+  val githubBusy: Boolean = false,
   val errorMessage: String? = null,
 )
 
@@ -43,6 +45,67 @@ class SettingsViewModel(
 
   val pendingOutboxCount: StateFlow<Int> = outboxManager.observePendingCount()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+  val gitHubStatus: StateFlow<GitHubIntegrationStatusDto> = settingsRepository.observeGitHubStatus()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GitHubIntegrationStatusDto(connected = false))
+
+  fun refreshGitHubStatus() {
+    if (!authRepository.hasActiveSession()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(githubBusy = true) }
+      try {
+        settingsRepository.refreshGitHubIntegrationStatus()
+      } finally {
+        _uiState.update { it.copy(githubBusy = false) }
+      }
+    }
+  }
+
+  fun connectGitHubOAuth(
+    onLaunchUrl: (String) -> Unit,
+    onNotice: (String) -> Unit,
+  ) {
+    if (!authRepository.hasActiveSession()) {
+      onNotice("Sign in to your DevSphere account to link GitHub.")
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(githubBusy = true, errorMessage = null) }
+      try {
+        when (val res = settingsRepository.startGitHubOAuth()) {
+          is AppResult.Success -> {
+            val url = res.data.authorizeUrl.trim()
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+              onLaunchUrl(url)
+            } else {
+              onNotice("GitHub authorization URL was not returned by server.")
+            }
+          }
+          is AppResult.Error -> onNotice(res.message)
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        onNotice(t.localizedMessage ?: "Failed to start GitHub authorization.")
+      } finally {
+        _uiState.update { it.copy(githubBusy = false) }
+      }
+    }
+  }
+
+  fun disconnectGitHub(onNotice: (String) -> Unit) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(githubBusy = true) }
+      try {
+        when (val res = settingsRepository.disconnectGitHubIntegration()) {
+          is AppResult.Success -> onNotice("GitHub account disconnected.")
+          is AppResult.Error -> onNotice("Disconnected locally (${res.message}).")
+        }
+      } finally {
+        _uiState.update { it.copy(githubBusy = false) }
+      }
+    }
+  }
 
   fun setThemeMode(mode: ThemeMode) {
     viewModelScope.launch { preferencesRepository.setThemeMode(mode) }

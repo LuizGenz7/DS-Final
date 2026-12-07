@@ -146,6 +146,39 @@ class FirebaseAuthMigrationTest {
   }
 
   @Test
+  fun loginRetriesTransientAccountStatusFailureAndFallsBackToAuthMe() = runBlocking {
+    val gateway = FakeFirebaseAuthGateway().apply {
+      registeredAccounts["ada@devsphere.io"] = "SecretPass123!" to FirebaseUserSnapshot(
+        uid = "fb_uid_42",
+        email = "ada@devsphere.io",
+        displayName = "Ada",
+        photoUrl = null,
+        emailVerified = true,
+      )
+    }
+    val api = FakeAuthApiService().apply {
+      loginResponses.add(errorResponse(503, "ACCOUNT_STATUS_ERROR", "DevSphere could not verify your account status. Please retry."))
+      loginResponses.add(errorResponse(503, "ACCOUNT_STATUS_ERROR", "DevSphere could not verify your account status. Please retry."))
+      meUserResponse = AuthUserDto(
+        id = "fb_uid_42",
+        firebaseUid = "fb_uid_42",
+        username = "ada_dev",
+        displayName = "Ada Lovelace",
+        email = "ada@devsphere.io",
+        emailVerified = true,
+        onboardingRequired = false,
+      )
+    }
+    val harness = createAuthHarness(gateway, api)
+
+    val result = harness.authRepository.login("ada@devsphere.io", "SecretPass123!")
+
+    assertTrue(result is AppResult.Success)
+    assertEquals(2, api.loginCallCount)
+    assertTrue(harness.authRepository.hasActiveSession())
+  }
+
+  @Test
   fun emailVerificationReloadAndBackendSyncCompletesOnboardingGate() = runBlocking {
     val gateway = FakeFirebaseAuthGateway()
     val api = FakeAuthApiService().apply {
@@ -596,6 +629,12 @@ class FirebaseAuthMigrationTest {
       get() = state.loginUserResponse
       set(value) { state.loginUserResponse = value }
 
+    val loginResponses: MutableList<Response<ApiSuccessEnvelope<LoginResponseDto>>>
+      get() = state.loginResponses
+
+    val loginCallCount: Int
+      get() = state.loginCallCount
+
     var meUserResponse: AuthUserDto?
       get() = state.meUserResponse
       set(value) { state.meUserResponse = value }
@@ -613,6 +652,8 @@ class FirebaseAuthMigrationTest {
       var registerError: Response<ApiSuccessEnvelope<RegisterResponseDto>>? = null
       var lastLoginRequest: LoginRequestDto? = null
       var loginUserResponse: AuthUserDto = AuthUserDto(id = "fb_uid", username = "user")
+      val loginResponses = mutableListOf<Response<ApiSuccessEnvelope<LoginResponseDto>>>()
+      var loginCallCount: Int = 0
       var meUserResponse: AuthUserDto? = null
       var bootstrapResponse: AppBootstrapDto = AppBootstrapDto()
       var lastLogoutRequest: LogoutRequestDto? = null
@@ -644,11 +685,16 @@ class FirebaseAuthMigrationTest {
             "login" -> {
               val body = args!![0] as LoginRequestDto
               state.lastLoginRequest = body
-              Response.success(
-                ApiSuccessEnvelope(
-                  data = LoginResponseDto(user = state.loginUserResponse),
-                ),
-              )
+              state.loginCallCount++
+              if (state.loginResponses.isNotEmpty()) {
+                state.loginResponses.removeAt(0)
+              } else {
+                Response.success(
+                  ApiSuccessEnvelope(
+                    data = LoginResponseDto(user = state.loginUserResponse),
+                  ),
+                )
+              }
             }
             "getAuthMe" -> {
               val u = state.meUserResponse ?: state.loginUserResponse
@@ -697,6 +743,7 @@ class FirebaseAuthMigrationTest {
     override fun notificationDao(): NotificationDao = noopDao()
     override fun assistantSupportDao(): AssistantSupportDao = noopDao()
     override fun catalogueAndSyncDao(): CatalogueAndSyncDao = syncDaoProxy
+    override fun workspaceDao(): com.example.core.database.WorkspaceDao = noopDao()
   }
 
   private class InMemorySharedPreferences : SharedPreferences {

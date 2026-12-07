@@ -1,13 +1,19 @@
 package com.example.core.designsystem
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +42,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,10 +56,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.media.VoiceNoteRecorder
+import com.example.core.media.VoiceRecorderState
 import com.example.core.network.EmojiReactionDto
 import com.example.ui.theme.DevSphereTheme
 
@@ -143,9 +160,54 @@ fun LiquidGlassMessageInput(
   sendButtonTestTag: String = "send_button",
   headerContent: (@Composable () -> Unit)? = null,
   leadingContent: (@Composable RowScope.() -> Unit)? = null,
+  onAudioAttached: ((uri: Uri, durationMs: Long, waveform: List<Float>, fileName: String) -> Unit)? = null,
+  onAudioPermissionDenied: ((String) -> Unit)? = null,
 ) {
   val colors = DevSphereTheme.colors
+  val context = LocalContext.current
+  val playbackController = LocalAudioPlaybackController.current
   val canSend = enabled && (value.isNotBlank() || canSendOverride) && !sending
+
+  val voiceRecorder = remember(context, onAudioAttached) {
+    if (onAudioAttached != null) VoiceNoteRecorder(context.applicationContext) else null
+  }
+  if (voiceRecorder != null) {
+    DisposableEffect(voiceRecorder) {
+      onDispose { voiceRecorder.release() }
+    }
+  }
+  val recState = voiceRecorder?.state?.collectAsStateWithLifecycle()?.value ?: VoiceRecorderState.Idle
+  var pendingMicAction by remember { mutableStateOf(false) }
+
+  val micPermissionLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted && pendingMicAction && voiceRecorder != null) {
+      pendingMicAction = false
+      playbackController?.stop()
+      voiceRecorder.start(locked = true)
+    } else {
+      pendingMicAction = false
+      if (!granted) {
+        onAudioPermissionDenied?.invoke(
+          "Microphone permission is required to record voice notes. Enable it in Settings or attach an audio file.",
+        )
+      }
+    }
+  }
+
+  fun startVoiceRecording(locked: Boolean) {
+    val rec = voiceRecorder ?: return
+    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+      PackageManager.PERMISSION_GRANTED
+    if (hasMic) {
+      playbackController?.stop()
+      rec.start(locked = locked)
+    } else {
+      pendingMicAction = true
+      micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+  }
 
   Box(
     modifier = modifier
@@ -165,89 +227,130 @@ fun LiquidGlassMessageInput(
 
       LiquidGlassCapsule(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 30.dp,
+        cornerRadius = if (recState is VoiceRecorderState.ReadyPreview) 22.dp else 30.dp,
       ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
+        if (voiceRecorder != null && onAudioAttached != null &&
+          (recState is VoiceRecorderState.Recording || recState is VoiceRecorderState.ReadyPreview)
         ) {
-          leadingContent?.invoke(this)
-
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .padding(vertical = 8.dp),
-            contentAlignment = Alignment.CenterStart,
-          ) {
-            if (value.isEmpty()) {
-              Text(
-                text = placeholder,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.colorTextTertiary,
-              )
-            }
-            BasicTextField(
-              value = value,
-              onValueChange = onValueChange,
-              enabled = enabled,
-              maxLines = 4,
-              textStyle = MaterialTheme.typography.bodyMedium.copy(
-                color = colors.colorTextPrimary,
-              ),
-              cursorBrush = SolidColor(colors.colorAccent),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag(inputTestTag),
+          Box(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+            VoiceRecorderBar(
+              onAudioReadyToSend = onAudioAttached,
+              onPermissionDenied = { msg -> onAudioPermissionDenied?.invoke(msg) },
+              onError = { msg -> onAudioPermissionDenied?.invoke(msg) },
+              allowFilePick = false,
+              externalRecorder = voiceRecorder,
             )
           }
+        } else {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            leadingContent?.invoke(this)
 
-          Spacer(modifier = Modifier.width(6.dp))
-
-          if (isStreaming && onStopStreaming != null) {
-            IconButton(
-              onClick = onStopStreaming,
+            Box(
               modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(colors.colorError.copy(alpha = 0.16f))
-                .minimumInteractiveComponentSize()
-                .testTag(sendButtonTestTag),
+                .weight(1f)
+                .padding(vertical = 8.dp),
+              contentAlignment = Alignment.CenterStart,
             ) {
-              Icon(
-                imageVector = LucideIcons.Square,
-                contentDescription = "Stop generating",
-                tint = colors.colorError,
-                modifier = Modifier.size(16.dp),
+              if (value.isEmpty()) {
+                Text(
+                  text = placeholder,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = colors.colorTextTertiary,
+                )
+              }
+              BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = enabled,
+                maxLines = 4,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                  color = colors.colorTextPrimary,
+                ),
+                cursorBrush = SolidColor(colors.colorAccent),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag(inputTestTag),
               )
             }
-          } else {
-            IconButton(
-              onClick = onSend,
-              enabled = canSend,
-              modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(
-                  if (canSend) colors.colorAccent else colors.colorSurfaceElevated.copy(alpha = 0.4f),
-                )
-                .minimumInteractiveComponentSize()
-                .testTag(sendButtonTestTag),
-            ) {
-              if (sending) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(18.dp),
-                  strokeWidth = 2.dp,
-                  color = colors.colorAccentOn,
-                )
-              } else {
+
+            if (voiceRecorder != null) {
+              Spacer(modifier = Modifier.width(4.dp))
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .size(40.dp)
+                  .clip(CircleShape)
+                  .background(colors.colorSurfaceElevated.copy(alpha = 0.5f))
+                  .pointerInput(enabled) {
+                    if (enabled) {
+                      detectTapGestures(
+                        onTap = { startVoiceRecording(locked = true) },
+                        onLongPress = { startVoiceRecording(locked = false) },
+                      )
+                    }
+                  }
+                  .testTag("${inputTestTag}_mic_btn"),
+              ) {
                 Icon(
-                  imageVector = LucideIcons.Send,
-                  contentDescription = "Send",
-                  tint = if (canSend) colors.colorAccentOn else colors.colorTextTertiary,
+                  imageVector = LucideIcons.Mic,
+                  contentDescription = "Record voice note",
+                  tint = colors.colorAccent,
                   modifier = Modifier.size(18.dp),
                 )
+              }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            if (isStreaming && onStopStreaming != null) {
+              IconButton(
+                onClick = onStopStreaming,
+                modifier = Modifier
+                  .size(40.dp)
+                  .clip(CircleShape)
+                  .background(colors.colorError.copy(alpha = 0.16f))
+                  .minimumInteractiveComponentSize()
+                  .testTag(sendButtonTestTag),
+              ) {
+                Icon(
+                  imageVector = LucideIcons.Square,
+                  contentDescription = "Stop generating",
+                  tint = colors.colorError,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            } else {
+              IconButton(
+                onClick = onSend,
+                enabled = canSend,
+                modifier = Modifier
+                  .size(40.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (canSend) colors.colorAccent else colors.colorSurfaceElevated.copy(alpha = 0.4f),
+                  )
+                  .minimumInteractiveComponentSize()
+                  .testTag(sendButtonTestTag),
+              ) {
+                if (sending) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.colorAccentOn,
+                  )
+                } else {
+                  Icon(
+                    imageVector = LucideIcons.Send,
+                    contentDescription = "Send",
+                    tint = if (canSend) colors.colorAccentOn else colors.colorTextTertiary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
               }
             }
           }

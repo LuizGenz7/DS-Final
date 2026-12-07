@@ -11,6 +11,7 @@ import com.example.core.network.ProjectApplicationDto
 import com.example.core.network.ProjectDiscussionItemDto
 import com.example.core.network.ProjectMemberDto
 import com.example.feature.auth.AuthRepository
+import com.example.feature.home.PendingAudioAttachment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -375,17 +376,20 @@ class ProjectWorkspaceViewModel(
     type: String,
     isUpdate: Boolean,
     documentUri: Uri? = null,
+    audioAttachment: PendingAudioAttachment? = null,
     onNotice: (String) -> Unit,
   ) {
-    if (text.isBlank() && documentUri == null) return
+    if (text.isBlank() && documentUri == null && audioAttachment == null) return
     viewModelScope.launch {
       _uiState.update { it.copy(submitting = true) }
       try {
-        val effectiveText = text.trim().ifBlank { "Shared a project document" }
+        val effectiveText = text.trim().ifBlank {
+          if (audioAttachment != null) "Shared a voice note" else "Shared a project document"
+        }
         val res = if (isUpdate) {
-          repository.createUpdate(projectId, effectiveText, type, documentUri)
+          repository.createUpdate(projectId, effectiveText, type, documentUri, audioAttachment)
         } else {
-          repository.createDiscussion(projectId, effectiveText, type, documentUri)
+          repository.createDiscussion(projectId, effectiveText, type, documentUri, audioAttachment)
         }
         when (res) {
           is AppResult.Success -> {

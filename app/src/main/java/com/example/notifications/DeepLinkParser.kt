@@ -10,6 +10,12 @@ sealed class DeepLinkDestination {
   data class Community(val communityId: String) : DeepLinkDestination()
   data class Conversation(val conversationId: String) : DeepLinkDestination()
   data class SupportReceipt(val contributionId: String) : DeepLinkDestination()
+  data class GitHubOAuthCallback(
+    val code: String? = null,
+    val state: String? = null,
+    val status: String? = null,
+    val error: String? = null,
+  ) : DeepLinkDestination()
   data object Notifications : DeepLinkDestination()
   data object FollowRequests : DeepLinkDestination()
 }
@@ -109,6 +115,19 @@ object DeepLinkParser {
       }
 
       val resource = rawFirst.lowercase()
+      if (resource == "integrations" &&
+        normalizedSegments.getOrNull(1)?.equals("github", ignoreCase = true) == true &&
+        normalizedSegments.getOrNull(2)?.equals("callback", ignoreCase = true) == true
+      ) {
+        return DeepLinkDestination.GitHubOAuthCallback(
+          code = uri.getQueryParameter("code")?.trim()?.takeIf { it.isNotBlank() },
+          state = uri.getQueryParameter("state")?.trim()?.takeIf { it.isNotBlank() },
+          status = uri.getQueryParameter("status")?.trim()?.takeIf { it.isNotBlank() },
+          error = uri.getQueryParameter("error")?.trim()?.takeIf { it.isNotBlank() }
+            ?: uri.getQueryParameter("error_description")?.trim()?.takeIf { it.isNotBlank() },
+        )
+      }
+
       val rawId = normalizedSegments.getOrNull(1)?.removePrefix("@")
       val id = rawId?.takeIf { SAFE_ID_REGEX.matches(it) }
         ?: uri.getQueryParameter("id")?.trim()?.takeIf { SAFE_ID_REGEX.matches(it) }

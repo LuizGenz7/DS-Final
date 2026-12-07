@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import coil.compose.AsyncImage
 import com.example.core.common.TimeUtils
 import com.example.core.database.JsonCodec
 import com.example.core.database.ProjectMembershipStatus
+import com.example.core.designsystem.AudioWaveformPlayerCard
 import com.example.core.designsystem.DevSphereAvatar
 import com.example.core.designsystem.DevSphereCard
 import com.example.core.designsystem.DevSphereChip
@@ -71,9 +73,13 @@ import com.example.core.designsystem.LucideIcons
 import com.example.core.designsystem.OfflineStatusBanner
 import com.example.core.designsystem.PrimaryActionButton
 import com.example.core.designsystem.ReactionBar
+import com.example.core.media.AudioWaveformExtractor
 import com.example.core.network.CloudinaryUploader
+import com.example.core.network.MediaAttachmentDto
 import com.example.core.security.AuthSessionMetadata
+import com.example.feature.home.PendingAudioAttachment
 import com.example.ui.theme.DevSphereTheme
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProjectWorkspaceScreen(
@@ -82,6 +88,7 @@ fun ProjectWorkspaceScreen(
   isOnline: Boolean,
   onBack: () -> Unit,
   onOpenProfile: (String) -> Unit,
+  onOpenCodeIde: (com.example.core.database.ProjectEntity) -> Unit = {},
   onShowMessage: (String) -> Unit,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -117,6 +124,18 @@ fun ProjectWorkspaceScreen(
       title = project?.title?.let { "$it · Workspace" } ?: "Workspace",
       isScrolled = true,
       onBackClick = onBack,
+      actions = {
+        project?.takeIf { it.membershipStatus.isMember() }?.let { activeProj ->
+          IconButton(
+            onClick = { onOpenCodeIde(activeProj) },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("workspace_open_code_ide_btn"),
+          ) {
+            Icon(LucideIcons.Terminal, contentDescription = "Open in Code IDE", tint = colors.colorAccent)
+          }
+        }
+      },
     )
     OfflineStatusBanner(visible = !isOnline)
 
@@ -186,13 +205,13 @@ fun ProjectWorkspaceScreen(
       0 -> {
         WorkspacePostTab(
           items = state.updates,
-          placeholder = "Share a milestone, build progress, or attach a document...",
+          placeholder = "Share a milestone, voice note, or document...",
           buttonTag = "workspace_post_update_btn",
           submitting = state.submitting,
           emptyTitle = "No project updates yet",
-          emptyMessage = "Post milestones, release notes, or documents so contributors stay aligned.",
-          onSubmit = { text, docUri ->
-            viewModel.publishUpdateOrDiscussion(text, "progress", true, docUri, onShowMessage)
+          emptyMessage = "Post milestones, voice updates, release notes, or documents so contributors stay aligned.",
+          onSubmit = { text, docUri, audioAtt ->
+            viewModel.publishUpdateOrDiscussion(text, "progress", true, docUri, audioAtt, onShowMessage)
           },
           onToggleReaction = { id, emoji -> viewModel.toggleDiscussionReaction(id, emoji, onShowMessage) },
           onOpenProfile = onOpenProfile,
@@ -202,13 +221,13 @@ fun ProjectWorkspaceScreen(
       1 -> {
         WorkspacePostTab(
           items = state.discussions,
-          placeholder = "Start a technical discussion or attach a document...",
+          placeholder = "Start a technical discussion, voice note, or attach a document...",
           buttonTag = "workspace_post_discussion_btn",
           submitting = state.submitting,
           emptyTitle = "No team discussions yet",
-          emptyMessage = "Kick off implementation decisions, task coordination, or design docs.",
-          onSubmit = { text, docUri ->
-            viewModel.publishUpdateOrDiscussion(text, "architecture", false, docUri, onShowMessage)
+          emptyMessage = "Kick off implementation decisions, voice notes, task coordination, or design docs.",
+          onSubmit = { text, docUri, audioAtt ->
+            viewModel.publishUpdateOrDiscussion(text, "architecture", false, docUri, audioAtt, onShowMessage)
           },
           onToggleReaction = { id, emoji -> viewModel.toggleDiscussionReaction(id, emoji, onShowMessage) },
           onOpenProfile = onOpenProfile,
@@ -597,7 +616,7 @@ private fun WorkspacePostTab(
   submitting: Boolean,
   emptyTitle: String,
   emptyMessage: String,
-  onSubmit: (String, Uri?) -> Unit,
+  onSubmit: (String, Uri?, PendingAudioAttachment?) -> Unit,
   onToggleReaction: (String, String) -> Unit,
   onOpenProfile: (String) -> Unit,
   onShowMessage: (String) -> Unit,
@@ -605,9 +624,11 @@ private fun WorkspacePostTab(
   val colors = DevSphereTheme.colors
   val context = LocalContext.current
   val uriHandler = LocalUriHandler.current
+  val scope = rememberCoroutineScope()
   var draftText by remember { mutableStateOf("") }
   var attachedDocUri by remember { mutableStateOf<Uri?>(null) }
   var attachedDocName by remember { mutableStateOf<String?>(null) }
+  var attachedAudio by remember { mutableStateOf<PendingAudioAttachment?>(null) }
 
   val docPicker = rememberLauncherForActivityResult(
     ActivityResultContracts.OpenDocument(),
@@ -619,6 +640,27 @@ private fun WorkspacePostTab(
       } else {
         attachedDocName = name.ifBlank { "Document" }
         attachedDocUri = uri
+      }
+    }
+  }
+
+  val audioPicker = rememberLauncherForActivityResult(
+    ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      val (name, size) = queryDocumentMeta(context, uri)
+      if (size > CloudinaryUploader.MAX_AUDIO_BYTES) {
+        onShowMessage("Audio file exceeds the 15 MB limit.")
+      } else {
+        scope.launch {
+          val meta = AudioWaveformExtractor.extract(context, uri)
+          attachedAudio = PendingAudioAttachment(
+            uri = uri,
+            durationMs = meta.durationMs,
+            waveform = meta.waveform,
+            fileName = name.ifBlank { "audio_clip.m4a" },
+          )
+        }
       }
     }
   }
@@ -668,7 +710,8 @@ private fun WorkspacePostTab(
                   Spacer(modifier = Modifier.height(8.dp))
                   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     combinedMedia.forEach { att ->
-                      val isImage = att.mediaType.equals("image", true) || att.mimeType?.startsWith("image/") == true
+                      val isImage = att.mediaType.equals("image", true) || att.mimeType?.startsWith("image/", true) == true
+                      val isAudio = att.mediaType.equals("audio", true) || att.mimeType?.startsWith("audio/", true) == true
                       if (isImage) {
                         AsyncImage(
                           model = att.url,
@@ -679,6 +722,11 @@ private fun WorkspacePostTab(
                             .height(170.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { runCatching { uriHandler.openUri(att.url) } },
+                        )
+                      } else if (isAudio) {
+                        AudioWaveformPlayerCard(
+                          trackId = "ws_${item.id}_${att.id.ifBlank { att.url.hashCode().toString() }}",
+                          attachment = att,
                         )
                       } else {
                         Row(
@@ -733,20 +781,38 @@ private fun WorkspacePostTab(
       value = draftText,
       onValueChange = { draftText = it },
       placeholder = placeholder,
-      canSendOverride = attachedDocUri != null,
+      canSendOverride = attachedDocUri != null || attachedAudio != null,
       onSend = {
-        if ((draftText.isNotBlank() || attachedDocUri != null) && !submitting) {
+        if ((draftText.isNotBlank() || attachedDocUri != null || attachedAudio != null) && !submitting) {
           val payloadText = draftText
           val payloadDoc = attachedDocUri
+          val payloadAudio = attachedAudio
           draftText = ""
           attachedDocUri = null
           attachedDocName = null
-          onSubmit(payloadText, payloadDoc)
+          attachedAudio = null
+          onSubmit(payloadText, payloadDoc, payloadAudio)
         }
       },
       sending = submitting,
       sendButtonTestTag = buttonTag,
       modifier = Modifier.align(Alignment.BottomCenter),
+      onAudioAttached = { uri, dur, wave, name ->
+        if (dur > 0L && wave.isNotEmpty()) {
+          attachedAudio = PendingAudioAttachment(uri, dur, wave, name)
+        } else {
+          scope.launch {
+            val meta = AudioWaveformExtractor.extract(context, uri)
+            attachedAudio = PendingAudioAttachment(
+              uri = uri,
+              durationMs = if (dur > 0L) dur else meta.durationMs,
+              waveform = if (wave.isNotEmpty()) wave else meta.waveform,
+              fileName = name,
+            )
+          }
+        }
+      },
+      onAudioPermissionDenied = onShowMessage,
       leadingContent = {
         IconButton(
           onClick = { docPicker.launch(arrayOf("*/*")) },
@@ -760,42 +826,73 @@ private fun WorkspacePostTab(
             tint = colors.colorTextSecondary,
           )
         }
+        IconButton(
+          onClick = { audioPicker.launch(arrayOf("audio/*")) },
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("workspace_attach_audio_btn"),
+        ) {
+          Icon(
+            imageVector = LucideIcons.Volume2,
+            contentDescription = "Attach audio file (max 15 MB)",
+            tint = colors.colorTextSecondary,
+          )
+        }
       },
-      headerContent = attachedDocUri?.let {
+      headerContent = if (attachedDocUri != null || attachedAudio != null) {
         {
-          LiquidGlassCapsule(
-            cornerRadius = 18.dp,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            ) {
-              Icon(LucideIcons.FileText, contentDescription = null, tint = colors.colorAccent, modifier = Modifier.size(16.dp))
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = attachedDocName ?: "Attached document",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.colorTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              IconButton(
-                onClick = {
-                  attachedDocUri = null
-                  attachedDocName = null
-                },
-                modifier = Modifier.size(28.dp),
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            attachedDocUri?.let {
+              LiquidGlassCapsule(
+                cornerRadius = 18.dp,
+                modifier = Modifier.fillMaxWidth(),
               ) {
-                Icon(LucideIcons.X, contentDescription = "Remove attachment", tint = colors.colorTextSecondary, modifier = Modifier.size(16.dp))
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                  Icon(LucideIcons.FileText, contentDescription = null, tint = colors.colorAccent, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(
+                    text = attachedDocName ?: "Attached document",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.colorTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  IconButton(
+                    onClick = {
+                      attachedDocUri = null
+                      attachedDocName = null
+                    },
+                    modifier = Modifier.size(28.dp),
+                  ) {
+                    Icon(LucideIcons.X, contentDescription = "Remove attachment", tint = colors.colorTextSecondary, modifier = Modifier.size(16.dp))
+                  }
+                }
               }
+            }
+            attachedAudio?.let { audio ->
+              AudioWaveformPlayerCard(
+                trackId = "ws_draft_audio_${audio.fileName}",
+                attachment = MediaAttachmentDto(
+                  id = "ws_draft_audio",
+                  url = audio.uri.toString(),
+                  mediaType = "audio",
+                  mimeType = "audio/mp4",
+                  fileName = audio.fileName,
+                  durationMs = audio.durationMs,
+                  waveform = audio.waveform,
+                ),
+                onRemove = { attachedAudio = null },
+              )
             }
           }
         }
-      },
+      } else null,
     )
   }
 }

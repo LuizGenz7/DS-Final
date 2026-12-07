@@ -55,6 +55,8 @@ class OutboxSyncWorker(
             val req = PostCreateRequestDto(
               text = payload.text,
               imageAssetIds = payload.imageAssetIds,
+              attachmentAssetIds = payload.attachmentAssetIds,
+              attachments = payload.attachments,
               visibility = payload.visibility,
               mentions = payload.mentions,
             )
@@ -69,7 +71,12 @@ class OutboxSyncWorker(
               is AppResult.Success -> {
                 postDao.deleteByLocalKey(payload.localKey)
                 val mode = if (!payload.communityId.isNullOrBlank()) "community" else "personalized"
-                postDao.upsertPost(res.data.toEntity(accountId, mode, 0))
+                val mergedDto = if (res.data.attachments.isEmpty() && payload.attachments.isNotEmpty()) {
+                  res.data.copy(attachments = payload.attachments)
+                } else {
+                  res.data
+                }
+                postDao.upsertPost(mergedDto.toEntity(accountId, mode, 0))
                 AppResult.Success(Unit)
               }
               is AppResult.Error -> res
@@ -84,7 +91,12 @@ class OutboxSyncWorker(
           if (payload == null) {
             AppResult.Error("MALFORMED_PAYLOAD", "Invalid queued comment payload.")
           } else {
-            val req = TextRequestDto(text = payload.text, mentions = payload.mentions)
+            val req = TextRequestDto(
+              text = payload.text,
+              mentions = payload.mentions,
+              attachmentAssetIds = payload.attachmentAssetIds,
+              attachments = payload.attachments,
+            )
             val res = safeApiCall {
               if (!payload.parentCommentId.isNullOrBlank()) {
                 api.replyComment(payload.parentCommentId, req)
@@ -95,7 +107,12 @@ class OutboxSyncWorker(
             when (res) {
               is AppResult.Success -> {
                 postDao.deleteCommentByLocalKey(payload.localKey)
-                postDao.upsertComments(listOf(res.data.toEntity(accountId)))
+                val mergedDto = if (res.data.attachments.isEmpty() && payload.attachments.isNotEmpty()) {
+                  res.data.copy(attachments = payload.attachments)
+                } else {
+                  res.data
+                }
+                postDao.upsertComments(listOf(mergedDto.toEntity(accountId)))
                 AppResult.Success(Unit)
               }
               is AppResult.Error -> res

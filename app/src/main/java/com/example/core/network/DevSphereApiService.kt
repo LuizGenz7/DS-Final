@@ -813,4 +813,22 @@ interface DevSphereApiService {
   suspend fun updateMySupporterPreferences(
     @Body body: SupporterPreferencesDto,
   ): Response<ApiSuccessEnvelope<SupporterPreferencesDto>>
+
+  // ==================== INTEGRATIONS (GITHUB OAUTH) ====================
+
+  @POST("integrations/github/start")
+  suspend fun startGitHubOAuth(
+    @Body body: GitHubOAuthStartRequestDto = GitHubOAuthStartRequestDto(),
+  ): Response<ApiSuccessEnvelope<GitHubOAuthStartResponseDto>>
+
+  @POST("integrations/github/complete")
+  suspend fun completeGitHubOAuth(
+    @Body body: GitHubOAuthCompleteRequestDto,
+  ): Response<ApiSuccessEnvelope<GitHubIntegrationStatusDto>>
+
+  @GET("integrations/github/status")
+  suspend fun getGitHubIntegrationStatus(): Response<ApiSuccessEnvelope<GitHubIntegrationStatusDto>>
+
+  @DELETE("integrations/github")
+  suspend fun disconnectGitHubIntegration(): Response<ApiSuccessEnvelope<GenericStatusResponseDto>>
 }

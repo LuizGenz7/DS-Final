@@ -951,3 +951,87 @@ All collections live in the `(default)` Firestore database of project `devsphere
 4. Firebase UID Identity: Always key accounts, profiles, posts, messages, devices,
    and permissions by `decoded.uid`, never by mutable email or username strings.
 ================================================================================
+
+--------------------------------------------------------------------------------
+2.14 MULTI-PROVIDER CLOUD IDE PROXY & GITHUB ACTIONS (/cloud/*, /github-actions/*)
+--------------------------------------------------------------------------------
+When Android operates in `BACKEND_PROXY` mode (Firebase ID Token in Authorization header),
+Next.js keeps DAYTONA_API_KEY / E2B_API_KEY / GITHUB_APP_OR_PAT secrets server-side:
+
+159) POST cloud/providers/test  [Auth]
+     Request:  { "providerId": "daytona|e2b|github_actions" }
+     Response: { "connected": true, "accountLabel": "...", "healthStatus": "Connected", "sandboxes": [...], "usage": { "activeSandboxes": 1, "billingNote": "..." }, "message": "..." }
+
+160) POST cloud/sandboxes/create  [Auth]
+     Request:  { "providerId": "daytona|e2b", "projectId": "...", "projectName": "...", "runtimeImage": "...", "autoShutdownMinutes": 30 }
+     Response: { "sandboxId": "...", "providerId": "daytona|e2b", "status": "running", "workingDir": "/workspace", "runtimeImage": "..." }
+
+161) POST cloud/sandboxes/{sandboxId}/control  [Auth]
+     Request:  { "providerId": "daytona|e2b", "projectId": "...", "action": "start|stop|pause|resume|delete" }
+     Response: { "sandboxId": "...", "providerId": "...", "status": "running|paused|stopped" }
+
+162) POST cloud/sandboxes/{sandboxId}/files  [Auth]
+     Request:  { "providerId": "daytona|e2b", "projectId": "...", "files": [{ "path": "package.json", "content": "..." }] }
+     Response: { "uploadedCount": 12, "workingDir": "/workspace", "message": "Synced 12 files." }
+
+163) POST cloud/sandboxes/{sandboxId}/exec  [Auth]
+     Request:  { "providerId": "daytona|e2b", "projectId": "...", "command": "npm run build", "cwd": "/workspace", "env": { "NODE_ENV": "development" } }
+     Response: { "stdout": "...", "stderr": "", "exitCode": 0, "durationMs": 420, "previewUrl": null, "sessionExpired": false }
+
+164) POST cloud/sandboxes/{sandboxId}/preview-url  [Auth]
+     Request:  { "providerId": "daytona|e2b", "projectId": "...", "port": 3000 }
+     Response: { "url": "https://3000-sandbox.e2b.app" }
+
+165) GET/POST github-actions/{repositories,workflows,dispatch,runs,jobs,artifacts}  [Auth]
+     Mirrors GitHub REST v3 Actions endpoints using the authenticated user's linked GitHub OAuth/PAT token stored server-side.
+
+--------------------------------------------------------------------------------
+2.15 GITHUB OAUTH, GIT WORKFLOW PROXY & AUDIO ATTACHMENTS
+--------------------------------------------------------------------------------
+A) GitHub Account OAuth Integration (No Manual PAT Required):
+   Token storage MUST remain server-side (encrypted per Firebase UID). Android never receives raw GitHub access tokens.
+
+166) POST integrations/github/start  [Auth]
+     Request:  { "returnUri": "devsphere://integrations/github/callback" }
+     Response: { "authorizeUrl": "https://github.com/login/oauth/authorize?...", "state": "..." }
+
+167) POST integrations/github/complete  [Auth]
+     Request:  { "code": "...", "state": "..." }
+     Response: { "connected": true, "username": "...", "avatarUrl": "...", "scopes": ["repo","workflow","read:user"], "connectedAt": "..." }
+
+168) GET integrations/github/status  [Auth]
+     Response: { "connected": true|false, "username": "...", "avatarUrl": "...", "scopes": [...], "expiresAt": null }
+
+169) DELETE integrations/github  [Auth]
+     Revokes and deletes the user's server-side GitHub OAuth credentials.
+
+B) Git & Pull Request Backend Proxy Routes (/integrations/github/*) [Auth]:
+170) POST integrations/github/repos                                -> Create repository { name, description, private, autoInit }
+171) POST integrations/github/repos/{owner}/{repo}/branches         -> Create branch { branch, fromBranch }
+172) POST integrations/github/repos/{owner}/{repo}/branches/rename  -> Rename branch { oldBranch, newBranch }
+173) GET  integrations/github/repos/{owner}/{repo}/commits?sha=...  -> List commit history
+174) GET  integrations/github/repos/{owner}/{repo}/compare?base=...&head=... -> Compare refs & file patches
+175) POST integrations/github/repos/{owner}/{repo}/commit           -> Atomic multi-file commit & push { branch, message, files[] }
+176) GET  integrations/github/repos/{owner}/{repo}/archive?ref=...  -> Stream/proxy repository ZIP archive
+177) GET  integrations/github/repos/{owner}/{repo}/pulls?state=...  -> List pull requests
+178) GET  integrations/github/repos/{owner}/{repo}/pulls/{number}/files -> Inspect changed PR files & patches
+179) POST integrations/github/repos/{owner}/{repo}/pulls/{number}/reviews -> Submit PR review { event: "APPROVE|REQUEST_CHANGES|COMMENT", body }
+
+C) Voice Notes & Audio Attachments (Chat, Posts, Comments, Project Discussions/Updates):
+   - Cloudinary signed upload `/uploads/sign` & `/uploads/complete` supports `purpose`:
+       `chat_audio`, `post_audio`, `comment_audio`, `project_discussion_audio`, `project_update_audio`
+     with Cloudinary `resourceType: "video"` / MIME `audio/*` (`m4a`, `aac`, `mp3`, `wav`, `ogg`, max 15 MB).
+   - Attachment DTO & Firestore field schema (`attachments[]`):
+       {
+         "assetId": "...",
+         "url": "https://res.cloudinary.com/...",
+         "contentType": "audio/mp4",
+         "sizeBytes": 48210,
+         "mediaType": "audio",
+         "durationMs": 12400,
+         "waveform": [0.12, 0.45, 0.88, ...], // 0.0..1.0 normalized amplitude bars
+         "fileName": "voice_note.m4a"
+       }
+   - Firestore schema update: `comments/{commentId}` now accepts `attachments` (array of Attachment objects alongside `text`) so comments and replies carry voice notes / audio attachments.
+================================================================================
+

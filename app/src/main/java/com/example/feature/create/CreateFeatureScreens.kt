@@ -47,16 +47,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.common.AppResult
+import com.example.core.designsystem.AudioWaveformPlayerCard
 import com.example.core.designsystem.DevSphereCard
 import com.example.core.designsystem.DevSphereChip
 import com.example.core.designsystem.DevSphereTopBar
 import com.example.core.designsystem.LucideIcons
 import com.example.core.designsystem.PrimaryActionButton
+import com.example.core.designsystem.VoiceRecorderBar
+import com.example.core.media.AudioWaveformExtractor
+import com.example.core.network.MediaAttachmentDto
 import com.example.feature.communities.CommunityRepository
+import com.example.feature.home.PendingAudioAttachment
 import com.example.feature.home.SocialRepository
 import com.example.feature.projects.ProjectRepository
 import com.example.ui.theme.DevSphereTheme
@@ -70,6 +76,7 @@ fun CreateMenuSheet(
   onCreatePost: () -> Unit,
   onCreateProject: () -> Unit,
   onCreateCommunity: () -> Unit,
+  onOpenCodeIde: () -> Unit = {},
 ) {
   val colors = DevSphereTheme.colors
   ModalBottomSheet(
@@ -89,11 +96,21 @@ fun CreateMenuSheet(
         color = colors.colorTextPrimary,
       )
       Text(
-        text = "Share technical notes, launch a collaborative project, or organize a developer community.",
+        text = "Share technical notes, code in the IDE workspace, launch a project, or organize a community.",
         style = MaterialTheme.typography.bodySmall,
         color = colors.colorTextSecondary,
       )
       Spacer(modifier = Modifier.height(4.dp))
+      CreateOptionCard(
+        icon = LucideIcons.Terminal,
+        title = "Open Code IDE Workspace",
+        subtitle = "Write, lint, preview web apps, run code, or import/export ZIP projects.",
+        tag = "create_menu_code_ide",
+        onClick = {
+          onDismiss()
+          onOpenCodeIde()
+        },
+      )
       CreateOptionCard(
         icon = LucideIcons.SquarePen,
         title = "Create Post",
@@ -171,11 +188,13 @@ fun CreatePostScreen(
   onPublished: (String) -> Unit,
 ) {
   val colors = DevSphereTheme.colors
+  val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
   var text by remember { mutableStateOf("") }
   var visibility by remember { mutableStateOf("public") }
   var selectedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
+  var selectedAudio by remember { mutableStateOf<PendingAudioAttachment?>(null) }
   var submitting by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf<String?>(null) }
 
@@ -217,14 +236,22 @@ fun CreatePostScreen(
         PrimaryActionButton(
           text = "Publish",
           loading = submitting,
-          enabled = text.isNotBlank() || selectedImages.isNotEmpty(),
+          enabled = text.isNotBlank() || selectedImages.isNotEmpty() || selectedAudio != null,
           onClick = {
             if (submitting) return@PrimaryActionButton
             scope.launch {
               submitting = true
               error = null
               try {
-                when (val res = socialRepository.createPost(text, selectedImages, visibility, communityId)) {
+                when (
+                  val res = socialRepository.createPost(
+                    text = text,
+                    imageUris = selectedImages,
+                    visibility = visibility,
+                    communityId = communityId,
+                    audioAttachment = selectedAudio,
+                  )
+                ) {
                   is AppResult.Success -> {
                     onPublished(
                       if (res.data) "Post published!" else "Offline · post saved to outbox and will sync automatically",
@@ -353,19 +380,61 @@ fun CreatePostScreen(
         Spacer(modifier = Modifier.height(12.dp))
       }
 
-      OutlinedButton(
-        onClick = {
-          photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        enabled = selectedImages.size < 4,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-          .height(48.dp)
-          .testTag("attach_images_button"),
+      if (selectedAudio != null) {
+        val pending = selectedAudio!!
+        val audioDto = MediaAttachmentDto(
+          id = "post_draft_audio",
+          url = pending.uri.toString(),
+          fileName = pending.fileName,
+          mimeType = "audio/mp4",
+          mediaType = "audio",
+          durationMs = pending.durationMs,
+          waveform = pending.waveform,
+        )
+        AudioWaveformPlayerCard(
+          trackId = "create_post_draft_audio",
+          attachment = audioDto,
+          onRemove = { selectedAudio = null },
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
       ) {
-        Icon(LucideIcons.ImagePlus, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(8.dp))
-        Text("Add images (${selectedImages.size}/4)")
+        OutlinedButton(
+          onClick = {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+          },
+          enabled = selectedImages.size < 4,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier
+            .height(48.dp)
+            .testTag("attach_images_button"),
+        ) {
+          Icon(LucideIcons.ImagePlus, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("Add images (${selectedImages.size}/4)")
+        }
+
+        VoiceRecorderBar(
+          onAudioReadyToSend = { uri, dur, wave, name ->
+            if (dur > 0L && wave.isNotEmpty()) {
+              selectedAudio = PendingAudioAttachment(uri, dur, wave, name)
+            } else {
+              scope.launch {
+                val extracted = AudioWaveformExtractor.extract(context, uri)
+                selectedAudio = PendingAudioAttachment(uri, extracted.durationMs, extracted.waveform, name)
+              }
+            }
+          },
+          onPermissionDenied = { msg -> error = msg },
+          onError = { msg -> error = msg },
+          allowFilePick = true,
+          modifier = Modifier.weight(1f),
+        )
       }
     }
   }
